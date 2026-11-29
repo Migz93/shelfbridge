@@ -496,8 +496,9 @@ also supporting Grimmory + Goodreads-only profiles. Each run:
    writes status and rating changes if needed
 9. **Records `sync_events`** for every book-level outcome
 10. **Goodreads enrichment** (after Grimmory source import, if a Goodreads connection
-    is configured): fetches all four mandatory shelves (`read`, `currently-reading`,
-    `to-read`, `did-not-finish`) using the signed-in shelf pages, matches entries against existing `book_sources`
+    is configured): fetches the selected import shelf or the All view. If All
+    omits the tracked member's read state, ShelfBridge reads the exclusive
+    shelves for that state. It matches entries against existing `book_sources`
     rows, upserts `book_sources(source_type='goodreads')` rows, and applies Goodreads
     cover images as a last resort. When `syncGoodreadsStatusEnabled`, writes eligible
     status changes and ratings to Grimmory. Goodreads shelf → Grimmory shelf sync
