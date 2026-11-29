@@ -42,7 +42,7 @@ export function createGoodreadsBrowserRouter(saveSession: (cookie: string) => vo
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (!req.secure && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(req.hostname)) {
-      res.status(403).json({ formErrors: ["Open ShelfBridge over HTTPS to use browser sign-in."] });
+      res.status(403).json({ formErrors: ["Use HTTPS for browser sign-in. If a reverse proxy provides HTTPS, enable Trust Proxy in Settings → General."] });
       return;
     }
     next();

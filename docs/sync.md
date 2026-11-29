@@ -298,8 +298,9 @@ shelf, and shelf mappings. The signed-in account can differ from the tracked
 account when Goodreads lets it view that member's shelves.
 
 Open **Settings → Goodreads → Connect Goodreads** from an HTTPS connection
-(or a loopback address). Sign in in the temporary browser and select **Save
-connection**. ShelfBridge checks that the signed-in account can read each
+(or a loopback address). For HTTPS through a reverse proxy, configure it to send
+`X-Forwarded-Proto: https` and enable **Trust Proxy** under **Settings → General**.
+Sign in in the temporary browser and select **Save connection**. ShelfBridge checks that the signed-in account can read each
 configured Goodreads import shelf before replacing the saved session. Cancelling
 or failing verification keeps the earlier session. **Reconnect Goodreads** can
 be used when Goodreads asks for sign-in again.

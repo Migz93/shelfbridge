@@ -157,7 +157,7 @@ function GoodreadsTab({ settings, onSave }: { settings: AppSettings; onSave: () 
         <span className="text-sm text-on-surface-variant" role="status">{configured ? "Session saved" : "No session saved"}</span>
       </div>
       {!window.isSecureContext && (
-        <p className="text-sm text-on-surface-variant">Open ShelfBridge over HTTPS to use browser sign-in.</p>
+        <p className="text-sm text-on-surface-variant">Use HTTPS for browser sign-in. If a reverse proxy provides HTTPS, enable Trust Proxy in Settings → General.</p>
       )}
       <details>
         <summary className="cursor-pointer text-sm text-on-surface-variant">Manual session setup</summary>
