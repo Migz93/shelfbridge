@@ -310,3 +310,34 @@ export async function testGoodreadsUser(userId: string): Promise<TestResult> {
     return { ok: false, message: error instanceof Error ? error.message : "Could not read Goodreads shelves." };
   }
 }
+
+
+export async function verifyGoodreadsSessionAccess(session: string, tracked: { userId: string; shelf: string | null }[]): Promise<void> {
+  if (tracked.length === 0) {
+    const response = await fetch(ORIGIN, {
+      headers: { Cookie: session, "User-Agent": "ShelfBridge shelf sync" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(20_000)
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("Goodreads sign-in could not be verified.");
+    }
+    const html = await response.text();
+    if (!html.includes(":signed_in'") && !html.includes('"authContextParams":{"signedIn":true')) {
+      throw new Error("Goodreads sign-in could not be verified.");
+    }
+    return;
+  }
+
+  for (const { userId, shelf } of tracked) {
+    const id = shelfUserId(userId);
+    const name = shelf?.trim() || ALL_SHELVES;
+    try {
+      await fetchShelfPage(session, id, { key: "shelf", name }, 1);
+    } catch (error) {
+      if (!(error instanceof UnknownGoodreadsShelfError) || name === ALL_SHELVES || STATUS_SHELVES.has(name)) throw error;
+      await fetchShelfPage(session, id, { key: "tag", name }, 1);
+    }
+  }
+}

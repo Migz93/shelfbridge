@@ -33,6 +33,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=9303
 ENV DATA_DIR=/config
+ENV GOODREADS_BROWSER_PATH=/usr/bin/chromium-headless-shell
 # Build metadata — overridden by CI workflows via --build-arg
 ARG BUILD_CHANNEL=custom
 ARG COMMIT_SHA=local
@@ -40,7 +41,7 @@ ENV BUILD_CHANNEL=$BUILD_CHANNEL
 ENV COMMIT_SHA=$COMMIT_SHA
 # Require Debian's zlib fix for CVE-2026-85091 and CVE-2026-76844.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends gosu python3 tzdata zlib1g \
+  && apt-get install -y --no-install-recommends gosu python3 tzdata zlib1g chromium-headless-shell fonts-liberation \
   && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge "1:1.3.dfsg+really1.3.1-1+deb13u1" \
   && rm -rf /var/lib/apt/lists/*
 # The runtime image never invokes a package manager (CMD runs node directly) —

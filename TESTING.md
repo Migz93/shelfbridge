@@ -315,6 +315,13 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 |---|---|
 | Ownership resolution | Active, finished, and Audiobookshelf-owned siblings select one safe owner for a shared Hardcover record without input-order dependence. |
 
+### `tests/server/goodreads-browser.test.ts` — Goodreads sign-in network restrictions
+
+| Check | Coverage |
+|---|---|
+| Browser egress | Allows the configured HTTPS sign-in and asset hosts and rejects local addresses, unrelated hosts and ports |
+| Browser proxy lifetime | Denies a loopback tunnel and stops accepting connections after browser cleanup |
+
 ### `tests/server/goodreads-shelves.test.ts` — Signed-in Goodreads shelf snapshots
 
 | Check | Coverage |

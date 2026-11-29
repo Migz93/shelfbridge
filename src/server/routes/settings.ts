@@ -10,6 +10,7 @@ import { getRecentLogs, readRecentMachineLogs } from "../logger.js";
 import { APP_VERSION, BUILD_CHANNEL, BUILD_COMMIT } from "../version.js";
 import { logger } from "../logger.js";
 import { CHAPTARR_API_KEY, GOODREADS_SESSION_COOKIE, CredentialStorageError } from "../security/credentials.js";
+import { createGoodreadsBrowserRouter } from "./goodreads-browser.js";
 import { validateIntegrationUrl } from "../security/outbound.js";
 import {
   chaptarrTestSchema,
@@ -85,6 +86,10 @@ function readSettings(): AppSettings {
     },
   };
 }
+
+router.use("/goodreads/browser", createGoodreadsBrowserRouter((sessionCookie) => {
+  applySettingsPatch(getDb(), { goodreads: { sessionCookie } });
+}));
 
 router.get("/", (_req, res) => {
   res.json(readSettings());

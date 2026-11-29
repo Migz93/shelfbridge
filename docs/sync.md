@@ -297,11 +297,17 @@ profile, **Users → Goodreads** keeps the Goodreads ID or slug, optional import
 shelf, and shelf mappings. The signed-in account can differ from the tracked
 account when Goodreads lets it view that member's shelves.
 
-Sign in on Goodreads and copy the `Cookie` request header from a Goodreads page
-in your browser's Network panel. Paste it into the global session field. The
-saved session is encrypted using ShelfBridge's integration credential store and
-is sent only to the Goodreads origin. A sign-in redirect indicates that the
-session must be replaced. Test access on the tracked user's Goodreads tab.
+Open **Settings → Goodreads → Connect Goodreads** from an HTTPS connection
+(or a loopback address). Sign in in the temporary browser and select **Save
+connection**. ShelfBridge checks that the signed-in account can read each
+configured Goodreads import shelf before replacing the saved session. Cancelling
+or failing verification keeps the earlier session. **Reconnect Goodreads** can
+be used when Goodreads asks for sign-in again.
+
+The Docker image provides Chromium for this setup step. Signing in uses a fresh
+temporary browser. Saving, cancelling, or leaving the window open for ten
+minutes closes the browser. Scheduled sync reads Goodreads over HTTPS using
+the encrypted saved session. Manual session setup remains available in Settings.
 Goodreads access is read-only.
 
 ### Goodreads Enrichment

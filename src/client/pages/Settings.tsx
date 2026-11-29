@@ -8,6 +8,7 @@ import { useModalA11y } from "../lib/useModalA11y";
 import { formatRelativeTime } from "../lib/utils";
 import { SaveBar, SectionCard, SelectInput, TextInput } from "../components/FormControls";
 import ChangePassword from "../components/ChangePassword";
+import { GoodreadsSignIn } from "../components/GoodreadsSignIn";
 import { SettingsField, SettingsNumber, SettingsToggle } from "../components/SettingsControls";
 import type { AboutInfo, AppSettings, JobInfo, LogEntry, LogsPageResponse, TestResult } from "../../shared/types";
 
@@ -112,6 +113,7 @@ export default function Settings({ onPasswordChanged, onSessionEnded }: { onPass
 
 function GoodreadsTab({ settings, onSave }: { settings: AppSettings; onSave: () => Promise<void> }) {
   const [cookie, setCookie] = useState("");
+  const [connecting, setConnecting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const configured = settings.goodreads.sessionConfigured;
@@ -132,29 +134,15 @@ function GoodreadsTab({ settings, onSave }: { settings: AppSettings; onSave: () 
 
   return (
     <SectionCard title="Goodreads session" description="ShelfBridge uses this session to read the Goodreads shelves configured for each user.">
-      <SettingsField
-        wide
-        label="Session Cookie"
-        hint="Sign in on Goodreads, open Developer Tools → Network, and copy the Cookie request header from a Goodreads page."
-      >
-        <input
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={cookie}
-          onChange={(event) => setCookie(event.target.value)}
-          placeholder={configured ? "Replace saved session" : "Paste the Cookie request header"}
-          className="w-full rounded-lg border border-outline-variant/20 bg-background-container-high px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary/50"
-        />
-      </SettingsField>
+      {connecting && <GoodreadsSignIn onClose={() => setConnecting(false)} onSaved={onSave} />}
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
-          disabled={saving || !cookie.trim()}
-          onClick={() => void saveSession(cookie)}
+          disabled={saving || !window.isSecureContext}
+          onClick={() => setConnecting(true)}
           className="rounded-xl bg-primary-dim px-4 py-2 text-sm font-semibold text-on-surface hover:bg-primary disabled:opacity-50"
         >
-          Save session
+          {configured ? "Reconnect Goodreads" : "Connect Goodreads"}
         </button>
         {configured && (
           <button
@@ -168,6 +156,32 @@ function GoodreadsTab({ settings, onSave }: { settings: AppSettings; onSave: () 
         )}
         <span className="text-sm text-on-surface-variant" role="status">{configured ? "Session saved" : "No session saved"}</span>
       </div>
+      {!window.isSecureContext && (
+        <p className="text-sm text-on-surface-variant">Open ShelfBridge over HTTPS to use browser sign-in.</p>
+      )}
+      <details>
+        <summary className="cursor-pointer text-sm text-on-surface-variant">Manual session setup</summary>
+        <div className="mt-4 space-y-3">
+          <SettingsField wide label="Session Cookie" hint="Paste the Cookie request header from a signed-in Goodreads page.">
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={cookie}
+              onChange={(event) => setCookie(event.target.value)}
+              className="w-full rounded-lg border border-outline-variant/20 bg-background-container-high px-3 py-2 text-sm text-on-surface"
+            />
+          </SettingsField>
+          <button
+            type="button"
+            disabled={saving || !cookie.trim()}
+            onClick={() => void saveSession(cookie)}
+            className="rounded-lg border border-outline-variant/20 px-4 py-2 text-sm disabled:opacity-50"
+          >
+            Save session
+          </button>
+        </div>
+      </details>
       {error && <p className="text-sm text-error" role="alert">{error}</p>}
     </SectionCard>
   );

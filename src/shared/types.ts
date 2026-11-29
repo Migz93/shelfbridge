@@ -358,6 +358,17 @@ export interface DashboardResponse {
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
+export const GOODREADS_SIGN_IN_KEYS = [
+  "Backspace", "Delete", "Enter", "Tab", "Shift+Tab", "Escape", "ArrowLeft", "ArrowRight",
+  "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "Control+A"
+] as const;
+
+export type GoodreadsBrowserInput =
+  | { kind: "click"; x: number; y: number }
+  | { kind: "wheel"; delta: number }
+  | { kind: "text"; text: string }
+  | { kind: "key"; key: typeof GOODREADS_SIGN_IN_KEYS[number] };
+
 export interface AppSettings {
   general: {
     trustProxy: boolean;
