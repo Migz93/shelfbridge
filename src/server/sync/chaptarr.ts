@@ -2,6 +2,7 @@ import { getDb, getSetting } from "../db/index.js";
 import { logger } from "../logger.js";
 import { identifierVariants, normalizeExternalId } from "../identifiers.js";
 import { mapWithConcurrency } from "./concurrency.js";
+import { CHAPTARR_API_KEY } from "../security/credentials.js";
 import { fetchIntegration } from "../security/outbound.js";
 import { stageFetchedIds, cleanupAfterSourceRemoval } from "./pruning.js";
 
@@ -167,7 +168,7 @@ function chaptarrBookHasFile(book: Record<string, unknown>, filePaths: string[] 
  */
 export async function syncChaptarrStatus(profileId: number): Promise<number[]> {
   const baseUrl = getSetting("chaptarr.baseUrl", "");
-  const apiKey = getSetting("chaptarr.apiKey", "");
+  const apiKey = baseUrl ? getSetting(CHAPTARR_API_KEY, "") : "";
 
   if (!baseUrl || !apiKey) {
     logger.info("Chaptarr not configured, skipping status pass", { profileId });

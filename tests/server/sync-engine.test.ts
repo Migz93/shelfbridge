@@ -1135,3 +1135,35 @@ test("runExclusiveOfSyncs never runs concurrently with a queued sync — it wait
 
   assert.deepEqual(order, ["sync", "exclusive"], "the exclusive task must only run after the queued sync ahead of it has fully settled");
 });
+
+test("unused unreadable credentials do not prevent Hardcover sync", async () => {
+  const { syncChaptarrStatus } = await import("../../src/server/sync/chaptarr.js");
+  const damaged = "sbenc:v2:damaged";
+  for (const integration of ["Audiobookshelf", "Grimmory", "Chaptarr"]) {
+    const profileId = seedProfile(db, `${integration} without a URL`);
+    seedHardcoverConnection(db, profileId);
+    if (integration === "Audiobookshelf") {
+      db.prepare("INSERT INTO audiobookshelf_connections (profile_id, api_key) VALUES (?, ?)").run(profileId, damaged);
+    } else if (integration === "Grimmory") {
+      db.prepare("INSERT INTO grimmory_connections (profile_id, username, password) VALUES (?, 'reader', ?)").run(profileId, damaged);
+    } else {
+      db.prepare("INSERT INTO app_settings (key, value) VALUES ('chaptarr.apiKey', ?)").run(damaged);
+    }
+
+    let hardcoverFetches = 0;
+    const adapters = createFakeAdapters({
+      fetchHardcoverUserId: async () => { hardcoverFetches++; return 42; },
+      fetchHardcoverLibrary: async () => [],
+      fetchHardcoverLists: async () => [],
+      syncChaptarrStatus
+    });
+    const runId = insertSyncRun(db, profileId);
+    try {
+      await runSyncImpl(profileId, runId, false, adapters);
+      assert.equal(db.prepare("SELECT status FROM sync_runs WHERE id = ?").pluck().get(runId), "success", integration);
+      assert.equal(hardcoverFetches, 1, integration);
+    } finally {
+      if (integration === "Chaptarr") db.prepare("DELETE FROM app_settings WHERE key = 'chaptarr.apiKey'").run();
+    }
+  }
+});
