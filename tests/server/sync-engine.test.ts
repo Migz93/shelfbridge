@@ -852,12 +852,22 @@ test("a Grimmory outage does not flip an already-deferred local-only state back 
   assert.equal(stateAfter.hardcover_status_id, null);
 
   db.prepare("UPDATE grimmory_connections SET password = ? WHERE profile_id = ?").run("sbenc:v2:damaged", profileId);
+  db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled) VALUES (?, 'test-user', 1)").run(profileId);
+  let goodreadsFetched = false;
   const runId = insertSyncRun(db, profileId);
   await runSyncImpl(profileId, runId, false, createFakeAdapters({
     fetchHardcoverUserId: async () => 42,
     fetchHardcoverLibrary: async () => [hcBook({ status_id: 2, edition_id: 100, book: sharedBook })],
     fetchHardcoverEditions: editionsMap,
-    fetchHardcoverLists: async () => []
+    fetchHardcoverLists: async () => [],
+    fetchAllGoodreadsBooks: async () => {
+      goodreadsFetched = true;
+      return [{
+        goodreadsId: "9191001", title: "Unmatched Goodreads book", author: null, coverUrl: null,
+        isbn13: null, isbn10: null, seriesName: null, seriesNumber: null,
+        shelf: "to-read", rating: 0, readAt: null, updatedAt: null, bookLink: null
+      }];
+    }
   }));
 
   assert.equal(db.prepare("SELECT status FROM sync_runs WHERE id = ?").pluck().get(runId), "success");
@@ -865,6 +875,10 @@ test("a Grimmory outage does not flip an already-deferred local-only state back 
     "SELECT status, hardcover_status_id FROM user_book_states WHERE book_id = ? AND profile_id = ? AND source_type = 'hardcover'"
   ).get(shared.book_id, profileId);
   assert.deepEqual(stateAfterCredentialFailure, stateBefore, "an unreadable saved password must preserve the local-only state");
+  assert.equal(goodreadsFetched, true);
+  assert.equal(db.prepare(
+    "SELECT 1 FROM book_sources WHERE source_type = 'goodreads' AND source_instance_id = ?"
+  ).get(profileId), undefined, "defer creating Goodreads-only records while configured Grimmory is unavailable");
 });
 
 test("a Grimmory outage does not let a justified Owned-list entry create a competing 'owned' row next to a preserved 'shared' row", async () => {

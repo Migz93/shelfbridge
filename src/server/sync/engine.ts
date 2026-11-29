@@ -280,7 +280,9 @@ export async function runSyncImpl(
       pruneGrimmorySourcesMissingFromFetch, grimmorySnapshotStatus
     });
 
-    const grimmoryShelvesCleared = await syncGoodreadsEnrichment({ db, profileId, runId, profile, adapters, counters, dryRun, grimmoryAvailable, hasGrimmory, baseUrl, grimmoryToken, recordEvent,
+    const grimmoryShelvesCleared = await syncGoodreadsEnrichment({
+      db, profileId, runId, profile, adapters, counters, dryRun, grimmoryAvailable,
+      hasGrimmory: hasGrimmoryCredentials, baseUrl, grimmoryToken, recordEvent,
       pruneGoodreadsUserStatesMissingFromFetch, getUserState, hardcoverToGrimmoryRating, writeTagEnabled, taggedSourceGrimmoryIds, taggedSourceTitles,
       goodreadsSourceGrimmoryIds, hasMeaningfulGoodreadsChange, upsertBookSource, sqliteNow, cacheSourceCover,
       shouldGoodreadsOverwriteGrimmory, sameNumber, syncGoodreadsShelvesToGrimmory });
