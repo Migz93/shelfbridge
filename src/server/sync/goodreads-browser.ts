@@ -41,13 +41,16 @@ async function close(state: SignIn): Promise<void> {
   if (active === state) active = undefined;
 }
 
-export function assertGoodreadsPageAvailable(status?: number): void {
+function failedPageMessage(status?: number): string | undefined {
   if (status !== undefined && status >= 400) {
-    throw new GoodreadsBrowserError(
-      `Goodreads could not load the sign-in page (HTTP ${status}). Try again or use manual session setup.`,
-      502
-    );
+    return `Goodreads could not load the sign-in page (HTTP ${status}). Try again or use manual session setup.`;
   }
+  return undefined;
+}
+
+export function assertGoodreadsPageAvailable(status?: number): void {
+  const message = failedPageMessage(status);
+  if (message) throw new GoodreadsBrowserError(message, 502);
 }
 
 async function launch(state: SignIn): Promise<void> {
@@ -145,16 +148,19 @@ export async function withGoodreadsSignIn<T>(owner: string, id: string, operatio
   }
 }
 
-export function readGoodreadsSignInScreen(owner: string, id: string): Promise<Buffer> {
-  return withGoodreadsSignIn(owner, id, (state, page) => {
-    assertGoodreadsPageAvailable(state.navigationStatuses.get(page));
-    return page.screenshot({ type: "jpeg", quality: 72, timeout: 5_000 });
-  });
+export function readGoodreadsSignInScreen(owner: string, id: string): Promise<{ jpeg: Buffer; warning?: string }> {
+  return withGoodreadsSignIn(owner, id, async (state, page) => ({
+    jpeg: await page.screenshot({ type: "jpeg", quality: 72, timeout: 5_000 }),
+    warning: failedPageMessage(state.navigationStatuses.get(page))
+  }));
 }
 
 export function sendGoodreadsSignInInput(owner: string, id: string, input: GoodreadsBrowserInput): Promise<void> {
   return withGoodreadsSignIn(owner, id, async (_state, page) => {
-    if (input.kind === "click") await page.mouse.click(input.x * WINDOW.width, input.y * WINDOW.height);
+    if (input.kind === "back") {
+      const options = { waitUntil: "domcontentloaded", timeout: 12_000 } as const;
+      if (!(await page.goBack(options))) await page.goto(SIGN_IN_URL, options);
+    } else if (input.kind === "click") await page.mouse.click(input.x * WINDOW.width, input.y * WINDOW.height);
     else if (input.kind === "wheel") await page.mouse.wheel(0, input.delta);
     else if (input.kind === "text") await page.keyboard.insertText(input.text);
     else await page.keyboard.press(input.key);

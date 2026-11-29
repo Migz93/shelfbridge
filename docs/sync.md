@@ -300,14 +300,16 @@ account when Goodreads lets it view that member's shelves.
 Open **Settings → Goodreads → Connect Goodreads** from an HTTPS connection
 (or a loopback address). For HTTPS through a reverse proxy, configure it to send
 `X-Forwarded-Proto: https` and enable **Trust Proxy** under **Settings → General**.
-Sign in in the temporary browser and select **Save connection**. ShelfBridge checks that the signed-in account can read each
-configured Goodreads import shelf before replacing the saved session. Cancelling
+Sign in in the temporary browser and select **Save connection**. ShelfBridge
+checks access to each configured Goodreads import shelf before replacing the
+saved session. Cancelling
 or failing verification keeps the earlier session. **Reconnect Goodreads** can
 be used when Goodreads asks for sign-in again.
 
 The Docker image opens Chromium on a temporary virtual display for sign-in.
-ShelfBridge waits for a visible Goodreads sign-in form and reports blocked pages. Saving, cancelling, or leaving the window open for ten
-minutes closes the browser. Scheduled sync reads Goodreads over HTTPS using
+ShelfBridge waits for a visible sign-in form and reports blocked pages. If a
+later page is blocked, use **Back** to return to sign-in. Saving, cancelling, or
+leaving the window open for ten minutes closes the browser. Scheduled sync reads Goodreads over HTTPS using
 the encrypted saved session. Manual session setup remains available in Settings.
 Goodreads access is read-only.
 

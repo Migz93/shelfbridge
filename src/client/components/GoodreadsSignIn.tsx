@@ -34,10 +34,10 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const result = await enqueue(() => apiGet<{ image: string }>(`${BASE}/${id}/screen`));
+        const result = await enqueue(() => apiGet<{ image: string; warning?: string }>(`${BASE}/${id}/screen`));
         if (!stopped) {
           setImage(result.image);
-          setScreenError("");
+          setScreenError(result.warning ?? "");
         }
       } catch (failure) {
         if (stopped) return;
@@ -172,7 +172,8 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
                 alt="Goodreads sign-in page"
               />
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={() => send({ kind: "back" })} className="text-sm underline">Back</button>
               <button type="button" onClick={() => send({ kind: "wheel", delta: -460 })} className="text-sm underline">Scroll page up</button>
               <button type="button" onClick={() => send({ kind: "wheel", delta: 460 })} className="text-sm underline">Scroll page down</button>
             </div>

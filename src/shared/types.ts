@@ -364,6 +364,7 @@ export const GOODREADS_SIGN_IN_KEYS = [
 ] as const;
 
 export type GoodreadsBrowserInput =
+  | { kind: "back" }
   | { kind: "click"; x: number; y: number }
   | { kind: "wheel"; delta: number }
   | { kind: "text"; text: string }

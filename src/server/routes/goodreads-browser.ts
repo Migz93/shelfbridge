@@ -11,6 +11,7 @@ import { verifyGoodreadsSessionAccess } from "../sync/goodreads.js";
 import { settingsPatchSchema } from "../validation.js";
 
 const inputSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("back") }).strict(),
   z.object({ kind: z.literal("click"), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).strict(),
   z.object({ kind: z.literal("wheel"), delta: z.number().int().min(-1200).max(1200) }).strict(),
   z.object({ kind: z.literal("text"), text: z.string().min(1).max(1024) }).strict(),
@@ -55,8 +56,8 @@ export function createGoodreadsBrowserRouter(saveSession: (cookie: string) => vo
   });
   router.get("/:id/screen", async (req: Request<{ id: string }>, res) => {
     try {
-      const jpeg = await readGoodreadsSignInScreen(req.sessionId!, req.params.id);
-      res.json({ image: jpeg.toString("base64") });
+      const { jpeg, warning } = await readGoodreadsSignInScreen(req.sessionId!, req.params.id);
+      res.json({ image: jpeg.toString("base64"), warning });
     } catch (error) { report(res, error); }
   });
   router.post("/:id/input", async (req: Request<{ id: string }>, res) => {
