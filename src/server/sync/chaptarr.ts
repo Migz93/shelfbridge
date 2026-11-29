@@ -2,7 +2,7 @@ import { getDb, getSetting } from "../db/index.js";
 import { logger } from "../logger.js";
 import { identifierVariants, normalizeExternalId } from "../identifiers.js";
 import { mapWithConcurrency } from "./concurrency.js";
-import { CHAPTARR_API_KEY } from "../security/credentials.js";
+import { CHAPTARR_API_KEY, CredentialStorageError } from "../security/credentials.js";
 import { fetchIntegration } from "../security/outbound.js";
 import { stageFetchedIds, cleanupAfterSourceRemoval } from "./pruning.js";
 
@@ -168,7 +168,14 @@ function chaptarrBookHasFile(book: Record<string, unknown>, filePaths: string[] 
  */
 export async function syncChaptarrStatus(profileId: number): Promise<number[]> {
   const baseUrl = getSetting("chaptarr.baseUrl", "");
-  const apiKey = baseUrl ? getSetting(CHAPTARR_API_KEY, "") : "";
+  let apiKey: string;
+  try {
+    apiKey = baseUrl ? getSetting(CHAPTARR_API_KEY, "") : "";
+  } catch (err) {
+    if (!(err instanceof CredentialStorageError)) throw err;
+    logger.warn("Chaptarr unavailable; preserving existing Chaptarr data", { profileId, error: err.message });
+    return [];
+  }
 
   if (!baseUrl || !apiKey) {
     logger.info("Chaptarr not configured, skipping status pass", { profileId });

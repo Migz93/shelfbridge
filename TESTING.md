@@ -414,6 +414,7 @@ Runs `runSyncImpl` end-to-end against a real (isolated) SQLite database with fak
 |---|---|
 | No connections configured | Completes successfully, writes nothing, never calls an adapter |
 | Unused unreadable credentials | A saved credential for Audiobookshelf, Grimmory or Chaptarr with no URL does not stop a configured Hardcover sync |
+| Unreadable configured credentials | An unreadable Grimmory, Audiobookshelf or Chaptarr credential preserves existing source data and allows independent integrations to continue |
 | Hardcover fetch failure | Skips book and library-data writes, records a `source_unavailable` sync event, and marks the run `error` |
 | Hardcover-only sync | Writes `book_sources` + `user_book_states`; re-running with the same fetched data is idempotent (no duplicate rows or modification-time bump) |
 | Dry run | Computes and caches the resolved decision locally but never calls the Grimmory write adapter |

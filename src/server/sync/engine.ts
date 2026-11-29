@@ -1,4 +1,4 @@
-import { decryptCredential } from "../security/credentials.js";
+import { CredentialStorageError, decryptCredential } from "../security/credentials.js";
 import { getDb, getSetting } from "../db/index.js";
 import { reconcileBookIdentities } from "../db/bookIdentity.js";
 import { logger } from "../logger.js";
@@ -127,10 +127,27 @@ export async function runSyncImpl(
 
     if (!profile) throw new Error(`Profile ${profileId} not found`);
 
+    const counters: SyncCounters = { written: 0, skipped: 0, superseded: 0, sourceFailures: 0 };
+    const recordEvent = recordSyncEvent;
+    const readOptionalCredential = (source: "Grimmory" | "Audiobookshelf", read: () => string): string => {
+      try {
+        return read();
+      } catch (err) {
+        if (!(err instanceof CredentialStorageError)) throw err;
+        counters.sourceFailures++;
+        const direction = source.toLowerCase();
+        logger.warn(`${source} unavailable; preserving existing data for this sync run`, { profileId, runId, error: err.message });
+        recordEvent(db, runId, profileId, source, "credential_failure", direction, "source_unavailable", {
+          source: direction, message: err.message
+        });
+        return "";
+      }
+    };
+
     const baseUrl = (profile["grimmory_base_url"] as string | null) || getSetting("grimmory.baseUrl", "");
     const username = profile["username"] as string | null;
     const password = baseUrl && username
-      ? decryptCredential(db, "grimmory.password", profileId, (profile["password"] as string | null) ?? "")
+      ? readOptionalCredential("Grimmory", () => decryptCredential(db, "grimmory.password", profileId, (profile["password"] as string | null) ?? ""))
       : "";
     const hardcoverToken = decryptCredential(db, "hardcover.apiToken", profileId, (profile["hardcover_token"] as string | null) ?? "");
     const conflictStrategy = (profile["conflict_strategy"] as ConflictStrategy | null)
@@ -145,12 +162,10 @@ export async function runSyncImpl(
 
     const absBaseUrl = getSetting("audiobookshelf.baseUrl", "");
     const absApiKey = absBaseUrl
-      ? decryptCredential(db, "audiobookshelf.apiKey", profileId, (profile["abs_api_key"] as string | null) ?? "")
+      ? readOptionalCredential("Audiobookshelf", () => decryptCredential(db, "audiobookshelf.apiKey", profileId, (profile["abs_api_key"] as string | null) ?? ""))
       : "";
     const hasAbs = !!(absBaseUrl && absApiKey);
 
-    const counters: SyncCounters = { written: 0, skipped: 0, superseded: 0, sourceFailures: 0 };
-    const recordEvent = recordSyncEvent;
     const { hcBooks, hcEditions, hcLists, hardcoverSnapshotStatus, grimmoryBooks, grimmoryAvailable, grimmorySnapshotStatus, grimmoryToken, absOwnedBookIds, sharedHardcoverOwnership, grimmoryProgressById } = await fetchSourceSnapshots({
       db, profileId, runId, profile, adapters, counters, recordEvent,
       hasHardcover, hardcoverToken, baseUrl, username, password, hasGrimmory
