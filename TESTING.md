@@ -493,6 +493,11 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 | Merge validation | The merge endpoint rejects a pair that isn't a live probable-duplicate match. |
 | Scoped delete cleanup | `DELETE /api/books/:id` cleans up only the deleted book's own `image_cache` rows (via `cleanupImageCacheForSourceIds`), leaving unrelated orphaned rows for the daily full reconcile rather than scanning the whole cache table on the request's hot path. |
 
+### `tests/server/profile-connections.test.ts` — Profile connection tests
+
+Checks the Grimmory connection-test response contract against successful and
+malformed upstream login responses.
+
 ### `tests/server/profiles-hardcover-disable.test.ts` — Hardcover connection disable
 
 | Test | What it checks |

@@ -675,7 +675,7 @@ router.post("/:id/test/grimmory", async (req, res) => {
       .run(result.ok ? "connected" : "failed", now, result.ok ? now : stored.last_success_at, id);
   }
 
-  res.json(result);
+  res.json({ ok: result.ok, message: result.message });
 });
 
 // POST /api/profiles/:id/test/hardcover
