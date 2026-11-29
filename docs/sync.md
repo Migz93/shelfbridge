@@ -305,8 +305,8 @@ configured Goodreads import shelf before replacing the saved session. Cancelling
 or failing verification keeps the earlier session. **Reconnect Goodreads** can
 be used when Goodreads asks for sign-in again.
 
-The Docker image provides Chromium for this setup step. Signing in uses a fresh
-temporary browser. Saving, cancelling, or leaving the window open for ten
+The Docker image opens Chromium on a temporary virtual display for sign-in.
+ShelfBridge waits for a visible Goodreads sign-in form and reports blocked pages. Saving, cancelling, or leaving the window open for ten
 minutes closes the browser. Scheduled sync reads Goodreads over HTTPS using
 the encrypted saved session. Manual session setup remains available in Settings.
 Goodreads access is read-only.

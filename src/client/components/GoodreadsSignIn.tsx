@@ -10,6 +10,7 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
   const [id, setId] = useState<string>();
   const [image, setImage] = useState("");
   const [error, setError] = useState("");
+  const [screenError, setScreenError] = useState("");
   const [saving, setSaving] = useState(false);
   const [opening, setOpening] = useState(false);
   const modal = useModalA11y(true, onClose);
@@ -34,14 +35,22 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
     async function refresh() {
       try {
         const result = await enqueue(() => apiGet<{ image: string }>(`${BASE}/${id}/screen`));
-        if (!stopped) setImage(result.image);
+        if (!stopped) {
+          setImage(result.image);
+          setScreenError("");
+        }
       } catch (failure) {
         if (stopped) return;
         if (failure instanceof ApiError && (failure.status === 401 || failure.status === 404)) {
           setId(undefined);
           setImage("");
+          setScreenError("");
           setError("This Goodreads sign-in ended. Open a new sign-in window to try again.");
           return;
+        }
+        if (!(failure instanceof ApiError && failure.status === 409)) {
+          setImage("");
+          setScreenError(failure instanceof Error ? failure.message : "Goodreads browser is unavailable.");
         }
       }
       if (!stopped) timer = setTimeout(() => void refresh(), 700);
@@ -59,6 +68,7 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
   async function open() {
     setOpening(true);
     setError("");
+    setScreenError("");
     active.current = "";
     try {
       const result = await apiPost<{ id: string }>(BASE, {});
@@ -182,7 +192,7 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
             </label>
           </>
         )}
-        {error && <p role="alert" className="text-sm text-error">{error}</p>}
+        {(error || screenError) && <p role="alert" className="text-sm text-error">{error || screenError}</p>}
         <div className="flex flex-wrap gap-3">
           {id ? (
             <button type="button" disabled={!image || saving} onClick={() => void save()} className="rounded-lg bg-primary-dim px-4 py-2 text-sm disabled:opacity-50">

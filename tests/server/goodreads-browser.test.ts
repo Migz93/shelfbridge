@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import net from "node:net";
 import test from "node:test";
+import { assertGoodreadsPageAvailable } from "../../src/server/sync/goodreads-browser.js";
 import { isGoodreadsBrowserAuthority, openGoodreadsBrowserProxy } from "../../src/server/security/goodreads-browser-network.js";
 
 test("the Goodreads sign-in browser restricts outbound tunnels to HTTPS login and asset hosts", () => {
@@ -31,4 +32,11 @@ test("the browser proxy rejects loopback and closes its listener when sign-in en
     const socket = net.createConnection(port, "127.0.0.1", () => { socket.destroy(); resolve(); });
     socket.once("error", reject);
   }), { code: "ECONNREFUSED" });
+});
+
+
+test("a blocked Goodreads navigation reports the HTTP error and manual fallback", () => {
+  assert.doesNotThrow(() => assertGoodreadsPageAvailable(200));
+  assert.doesNotThrow(() => assertGoodreadsPageAvailable(202));
+  assert.throws(() => assertGoodreadsPageAvailable(403), { status: 502, message: /HTTP 403.*manual session setup/ });
 });

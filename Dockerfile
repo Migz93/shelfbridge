@@ -33,7 +33,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=9303
 ENV DATA_DIR=/config
-ENV GOODREADS_BROWSER_PATH=/usr/bin/chromium-headless-shell
+ENV GOODREADS_BROWSER_PATH=/goodreads-browser.sh
 # Build metadata — overridden by CI workflows via --build-arg
 ARG BUILD_CHANNEL=custom
 ARG COMMIT_SHA=local
@@ -41,7 +41,7 @@ ENV BUILD_CHANNEL=$BUILD_CHANNEL
 ENV COMMIT_SHA=$COMMIT_SHA
 # Require Debian's zlib fix for CVE-2026-85091 and CVE-2026-76844.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends gosu python3 tzdata zlib1g chromium-headless-shell fonts-liberation \
+  && apt-get install -y --no-install-recommends gosu python3 tzdata zlib1g chromium fonts-liberation xvfb xauth \
   && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge "1:1.3.dfsg+really1.3.1-1+deb13u1" \
   && rm -rf /var/lib/apt/lists/*
 # The runtime image never invokes a package manager (CMD runs node directly) —
@@ -53,6 +53,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
 COPY --from=build /app/package.json ./package.json
 COPY --from=production-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --chmod=0755 docker-goodreads-browser.sh /goodreads-browser.sh
 COPY docker-entrypoint.sh /entrypoint.sh
 COPY docker-ownership-repair.py /ownership-repair.py
 RUN chmod 755 /entrypoint.sh

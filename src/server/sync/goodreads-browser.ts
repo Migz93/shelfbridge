@@ -17,6 +17,7 @@ type SignIn = {
   browser?: Browser;
   context?: BrowserContext;
   page?: Page;
+  navigationStatuses: WeakMap<Page, number>;
   closeProxy?: () => void;
   launch?: Promise<void>;
   timer: NodeJS.Timeout;
@@ -40,6 +41,15 @@ async function close(state: SignIn): Promise<void> {
   if (active === state) active = undefined;
 }
 
+export function assertGoodreadsPageAvailable(status?: number): void {
+  if (status !== undefined && status >= 400) {
+    throw new GoodreadsBrowserError(
+      `Goodreads could not load the sign-in page (HTTP ${status}). Try again or use manual session setup.`,
+      502
+    );
+  }
+}
+
 async function launch(state: SignIn): Promise<void> {
   const proxy = await openGoodreadsBrowserProxy();
   if (state.closing) { proxy.close(); return; }
@@ -48,10 +58,14 @@ async function launch(state: SignIn): Promise<void> {
   if (state.closing) return;
   state.browser = await chromium.launch({
     executablePath: process.env["GOODREADS_BROWSER_PATH"] || undefined,
+    headless: false,
     proxy: { server: proxy.url, bypass: "<-loopback>" },
     args: ["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
     timeout: 20_000,
-    env: { PATH: process.env["PATH"], HOME: tmpdir(), LANG: "C.UTF-8" }
+    env: {
+      PATH: process.env["PATH"], HOME: tmpdir(), LANG: "C.UTF-8",
+      DISPLAY: process.env["DISPLAY"], XAUTHORITY: process.env["XAUTHORITY"]
+    }
   });
   state.browser.once("disconnected", () => { void close(state); });
   if (state.closing) return;
@@ -64,7 +78,27 @@ async function launch(state: SignIn): Promise<void> {
     state.page = popup;
     popup.once("close", () => { if (state.page === popup) state.page = page; });
   });
-  await page.goto(SIGN_IN_URL, { waitUntil: "domcontentloaded", timeout: 20_000 });
+  state.context.on("response", (response) => {
+    const request = response.request();
+    if (!request.isNavigationRequest()) return;
+    // A popup can start a navigation before Playwright assigns it a frame.
+    try {
+      const frame = request.frame();
+      const owner = frame.page();
+      if (frame === owner.mainFrame()) state.navigationStatuses.set(owner, response.status());
+    } catch { /* No frame is available for this request yet. */ }
+  });
+  const response = await page.goto(SIGN_IN_URL, { waitUntil: "domcontentloaded", timeout: 20_000 });
+  assertGoodreadsPageAvailable(response?.status());
+  try {
+    // A screenshot can succeed for an empty response. Wait for a visible
+    // sign-in control before telling Settings that the browser is ready.
+    await page.locator('a[href*="/ap/signin"]:visible, input[type="password"]:visible, iframe[src*="captcha"]:visible')
+      .first().waitFor({ state: "visible", timeout: 8_000 });
+  } catch {
+    assertGoodreadsPageAvailable(state.navigationStatuses.get(page));
+    throw new GoodreadsBrowserError("Goodreads did not display a sign-in form. Try again or use manual session setup.", 502);
+  }
 }
 
 export async function startGoodreadsSignIn(owner: string, savedVersion: string): Promise<string> {
@@ -76,14 +110,15 @@ export async function startGoodreadsSignIn(owner: string, savedVersion: string):
     } catch { void close(state); }
   }, 5_000);
   timer.unref();
-  const state: SignIn = { id: randomUUID(), owner, savedVersion, timer, busy: false, closing: false };
+  const state: SignIn = { id: randomUUID(), owner, savedVersion, navigationStatuses: new WeakMap(), timer, busy: false, closing: false };
   active = state;
   state.launch = launch(state);
   try {
     await state.launch;
     if (!state.closing && state.page) return state.id;
-  } catch {
+  } catch (error) {
     await close(state);
+    if (error instanceof GoodreadsBrowserError) throw error;
     throw new GoodreadsBrowserError("The Goodreads sign-in browser could not start. Try again or use manual setup.", 503);
   }
   throw new GoodreadsBrowserError("The Goodreads sign-in was closed.", 404);
@@ -111,7 +146,10 @@ export async function withGoodreadsSignIn<T>(owner: string, id: string, operatio
 }
 
 export function readGoodreadsSignInScreen(owner: string, id: string): Promise<Buffer> {
-  return withGoodreadsSignIn(owner, id, (_state, page) => page.screenshot({ type: "jpeg", quality: 72, timeout: 5_000 }));
+  return withGoodreadsSignIn(owner, id, (state, page) => {
+    assertGoodreadsPageAvailable(state.navigationStatuses.get(page));
+    return page.screenshot({ type: "jpeg", quality: 72, timeout: 5_000 });
+  });
 }
 
 export function sendGoodreadsSignInInput(owner: string, id: string, input: GoodreadsBrowserInput): Promise<void> {
