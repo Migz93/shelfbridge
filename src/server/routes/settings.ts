@@ -9,6 +9,7 @@ import { scheduler } from "../scheduler.js";
 import { getRecentLogs, readRecentMachineLogs } from "../logger.js";
 import { APP_VERSION, BUILD_CHANNEL, BUILD_COMMIT } from "../version.js";
 import { logger } from "../logger.js";
+import { CHAPTARR_API_KEY, CredentialStorageError } from "../security/credentials.js";
 import { validateIntegrationUrl } from "../security/outbound.js";
 import {
   chaptarrTestSchema,
@@ -34,7 +35,7 @@ export function applySettingsPatch(
     if (body.sync?.historyRetentionDays !== undefined) setSettingForDb(db, "sync.historyRetentionDays", String(body.sync.historyRetentionDays));
     if (body.sync?.conflictStrategy !== undefined) setSettingForDb(db, "sync.conflictStrategy", body.sync.conflictStrategy);
     if (body.chaptarr?.baseUrl !== undefined) setSettingForDb(db, "chaptarr.baseUrl", validateIntegrationUrl(body.chaptarr.baseUrl));
-    if (body.chaptarr?.apiKey !== undefined) setSettingForDb(db, "chaptarr.apiKey", body.chaptarr.apiKey);
+    if (body.chaptarr?.apiKey !== undefined) setSettingForDb(db, CHAPTARR_API_KEY, body.chaptarr.apiKey);
     if (body.chaptarr?.addMenuLink !== undefined) setSettingForDb(db, "chaptarr.addMenuLink", String(body.chaptarr.addMenuLink));
     if (body.audiobookshelf?.baseUrl !== undefined) setSettingForDb(db, "audiobookshelf.baseUrl", validateIntegrationUrl(body.audiobookshelf.baseUrl));
     if (body.audiobookshelf?.addMenuLink !== undefined) setSettingForDb(db, "audiobookshelf.addMenuLink", String(body.audiobookshelf.addMenuLink));
@@ -42,6 +43,13 @@ export function applySettingsPatch(
 }
 
 function readSettings(): AppSettings {
+  let chaptarrApiKeyConfigured = false;
+  try {
+    chaptarrApiKeyConfigured = Boolean(getSetting(CHAPTARR_API_KEY, "").trim());
+  } catch (err) {
+    if (!(err instanceof CredentialStorageError)) throw err;
+    // Keep Settings available for re-entry when the saved key cannot be used.
+  }
   return {
     general: {
       trustProxy: getSetting("app.trustProxy", "false") === "true"
@@ -61,7 +69,7 @@ function readSettings(): AppSettings {
     },
     chaptarr: {
       baseUrl: getSetting("chaptarr.baseUrl", ""),
-      apiKeyConfigured: Boolean(getSetting("chaptarr.apiKey", "").trim()),
+      apiKeyConfigured: chaptarrApiKeyConfigured,
       addMenuLink: getSetting("chaptarr.addMenuLink", "true") === "true",
     },
     audiobookshelf: {
@@ -117,7 +125,7 @@ router.post("/chaptarr/test", async (req, res) => {
   }
   const { baseUrl, apiKey } = parsed.data;
   const url = baseUrl ?? getSetting("chaptarr.baseUrl", "");
-  const key = apiKey?.trim() ? apiKey : getSetting("chaptarr.apiKey", "");
+  const key = apiKey?.trim() ? apiKey : getSetting(CHAPTARR_API_KEY, "");
   if (!url || !key) {
     res.json({ ok: false, message: "Base URL and API key are required" });
     return;

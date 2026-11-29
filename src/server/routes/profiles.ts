@@ -1,4 +1,4 @@
-import { decryptCredential, encryptCredential } from "../security/credentials.js";
+import { CredentialStorageError, decryptCredential, encryptCredential } from "../security/credentials.js";
 import { Router } from "express";
 import { getDb, getSetting } from "../db/index.js";
 import { HARDCOVER_PERSONAL_ACCESS_TOKEN_PREFIX } from "../../shared/hardcover.js";
@@ -242,6 +242,19 @@ router.get("/:id", (req, res) => {
     lastSuccessAt: absConn.last_success_at,
   } : null;
 
+  let hardcoverStatus = (hardcover?.status ?? "missing") as ConnectionStatus;
+  let usesLegacyHardcoverToken = false;
+  if (hardcover) {
+    try {
+      const token = decryptCredential(db, "hardcover.apiToken", id, hardcover.api_token);
+      usesLegacyHardcoverToken = !token.trim().startsWith(HARDCOVER_PERSONAL_ACCESS_TOKEN_PREFIX);
+    } catch (err) {
+      if (!(err instanceof CredentialStorageError)) throw err;
+      // Leave the profile editor available so the stored token can be replaced.
+      hardcoverStatus = "failed";
+    }
+  }
+
   const profile: Profile = {
     id: p.id,
     displayName: p.display_name,
@@ -258,12 +271,12 @@ router.get("/:id", (req, res) => {
     hardcover: hardcover ? {
       id: hardcover.id,
       hardcoverUsername: hardcover.hardcover_username,
-      usesLegacyToken: !decryptCredential(db, "hardcover.apiToken", id, hardcover.api_token).trim().startsWith(HARDCOVER_PERSONAL_ACCESS_TOKEN_PREFIX),
+      usesLegacyToken: usesLegacyHardcoverToken,
       syncListId: hardcover.sync_list_id ? parseInt(hardcover.sync_list_id, 10) : null,
       syncListName: hardcover.sync_list_name,
       targetShelfName: hardcover.target_shelf_name,
       ownedImportEnabled: Boolean(hardcover.owned_import_enabled),
-      status: hardcover.status as ConnectionStatus,
+      status: hardcoverStatus,
       lastTestedAt: hardcover.last_tested_at,
       lastSuccessAt: hardcover.last_success_at
     } : null,

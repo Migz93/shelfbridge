@@ -185,3 +185,40 @@ test("saved integration credentials stay encrypted and work through connection r
     assert.deepEqual([grimmory.get(profileId), hardcover.get(profileId), audiobookshelf.get(profileId), chaptarr.get()], ["", "", "", ""]);
   });
 });
+
+test("unreadable Hardcover and Chaptarr credentials can be replaced through their editors", async () => {
+  const profileId = seedProfile(db, "Credential recovery profile");
+  const damaged = "sbenc:v2:damaged";
+  db.prepare("INSERT INTO hardcover_connections (profile_id, api_token, status) VALUES (?, ?, 'connected')").run(profileId, damaged);
+  db.prepare("INSERT INTO app_settings (key, value) VALUES ('chaptarr.apiKey', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(damaged);
+
+  await withServer(async (baseUrl) => {
+    const profilePath = `/api/profiles/${profileId}`;
+    async function request(pathname: string, body?: object) {
+      const response = await fetch(baseUrl + pathname, {
+        method: body === undefined ? "GET" : "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      assert.equal(response.status, 200, pathname);
+      const text = await response.text();
+      assert.equal(text.includes("sbenc:"), false);
+      assert.equal(text.includes("replacement-credential"), false);
+      return JSON.parse(text);
+    }
+
+    const profile = (await request(profilePath)).hardcover;
+    assert.equal(profile.status, "failed");
+    assert.equal(profile.usesLegacyToken, false);
+    assert.equal((await request("/api/settings")).chaptarr.apiKeyConfigured, false);
+    assert.equal(db.prepare("SELECT api_token FROM hardcover_connections WHERE profile_id = ?").pluck().get(profileId), damaged);
+    assert.equal(db.prepare("SELECT value FROM app_settings WHERE key = 'chaptarr.apiKey'").pluck().get(), damaged);
+
+    await request(profilePath, { hardcover: { apiToken: "hc_pat_replacement-credential" } });
+    const replaced = (await request(profilePath)).hardcover;
+    assert.equal(replaced.status, "untested");
+    assert.equal(replaced.usesLegacyToken, false);
+    const settings = await request("/api/settings", { chaptarr: { apiKey: "replacement-credential" } });
+    assert.equal(settings.chaptarr.apiKeyConfigured, true);
+  });
+});

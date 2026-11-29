@@ -499,7 +499,8 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 Checks the Grimmory connection-test response contract against successful and
 malformed upstream login responses. Exercises saving, replacing, omitting and
 clearing credentials, plus connection tests and Hardcover lists with fake
-integration responses.
+integration responses. Verifies that editors remain available to replace
+unreadable Hardcover and Chaptarr credentials.
 
 ### `tests/server/profiles-hardcover-disable.test.ts` — Hardcover connection disable
 
