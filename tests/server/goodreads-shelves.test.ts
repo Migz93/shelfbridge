@@ -76,6 +76,7 @@ test("incomplete, repeated, changed and wrong-profile shelf responses are reject
   for (const [label, secondPage] of [
     ["incomplete", shelfPage("want-on-kindle", [], 101)],
     ["repeated", shelfPage("want-on-kindle", [1], 101)],
+    ["missing field", shelfPage("want-on-kindle", [101], 101).replace("field rating", "field unknown")],
     ["changed", shelfPage("want-on-kindle", [101, 102], 102)],
     ["wrong profile", shelfPage("want-on-kindle", [101], 101, { owner: 99 })]
   ]) {

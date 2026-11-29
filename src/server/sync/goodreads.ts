@@ -6,6 +6,7 @@ import { CredentialStorageError, GOODREADS_SESSION_COOKIE } from "../security/cr
 const ORIGIN = "https://www.goodreads.com";
 const ALL_SHELVES = "#ALL#";
 const PAGE_SIZE = 100;
+const REQUIRED_BOOK_CELLS = ["title", "author", "isbn", "isbn13", "cover", "rating", "date_added", "date_read"];
 const MAX_PAGES = 200;
 const STATUS_SHELVES = new Set(["read", "currently-reading", "to-read", "did-not-finish"]);
 const STAR_LABELS = new Map([
@@ -98,6 +99,7 @@ function normalizeIsbn(value: string, length: 10 | 13): string | null {
 function parseBook($: CheerioAPI, element: Parameters<CheerioAPI>[0], userId: string, selected: ShelfFilter): GoodreadsBook {
   const row = $(element);
   const cell = (field: string) => row.find(`td.field.${field} > .value`);
+  if (REQUIRED_BOOK_CELLS.some((field) => cell(field).length !== 1)) throw new Error(UNEXPECTED_PAGE);
   const text = (field: string) => cell(field).text().replace(/\s+/g, " ").trim();
   const titleLink = cell("title").find('a[href*="/book/show/"]').first();
   const titleAndSeries = (titleLink.attr("title") ?? titleLink.text()).replace(/\s+/g, " ").trim();
@@ -290,7 +292,7 @@ export async function fetchGoodreadsBooksWithSession(session: string, userId: st
   return [...books.values()].map((book) => book.shelf === ALL_SHELVES ? { ...book, shelf: "all" } : book);
 }
 
-export function fetchAllGoodreadsBooks(userId: string, shelves?: string[]): Promise<GoodreadsBook[]> {
+export async function fetchAllGoodreadsBooks(userId: string, shelves?: string[]): Promise<GoodreadsBook[]> {
   return fetchGoodreadsBooksWithSession(goodreadsSession(), userId, shelves);
 }
 
