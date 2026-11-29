@@ -146,8 +146,10 @@ export async function runSyncImpl(
 
     const baseUrl = (profile["grimmory_base_url"] as string | null) || getSetting("grimmory.baseUrl", "");
     const username = profile["username"] as string | null;
-    const password = baseUrl && username
-      ? readOptionalCredential("Grimmory", () => decryptCredential(db, "grimmory.password", profileId, (profile["password"] as string | null) ?? ""))
+    const storedPassword = (profile["password"] as string | null) ?? "";
+    const hasGrimmoryCredentials = Boolean(baseUrl && username && storedPassword);
+    const password = hasGrimmoryCredentials
+      ? readOptionalCredential("Grimmory", () => decryptCredential(db, "grimmory.password", profileId, storedPassword))
       : "";
     const hardcoverToken = decryptCredential(db, "hardcover.apiToken", profileId, (profile["hardcover_token"] as string | null) ?? "");
     const conflictStrategy = (profile["conflict_strategy"] as ConflictStrategy | null)
@@ -156,7 +158,7 @@ export async function runSyncImpl(
     const ownedImportEnabled = !!(profile["hardcover_owned_import_enabled"] as number | null);
     const writeTagName = sourceTagName(username, profile["display_name"] as string | null);
 
-    const hasGrimmory = !!(baseUrl && username && password);
+    const hasGrimmory = Boolean(password);
     const hasGrimmoryConnection = profile["grimmory_connection_id"] !== null;
     const hasHardcover = !!hardcoverToken;
 
@@ -255,7 +257,7 @@ export async function runSyncImpl(
 
     await syncHardcoverState({
       db, profileId, runId, dryRun, adapters, counters, hcBooks, hcEditions,
-      grimmoryBooks, grimmoryAvailable, hasGrimmory, baseUrl, grimmoryToken,
+      grimmoryBooks, grimmoryAvailable, hasGrimmoryCredentials, baseUrl, grimmoryToken,
       hardcoverToken, profile, recordEvent, getUserState, localGrimmoryBookForBookId,
       cacheSourceCover, cacheGrimmoryCover, computeSyncDecision, cleanupDuplicateBlankHardcoverReads,
       hasMeaningfulHcChange, hasMeaningfulGrChange, sameNumber, grimmoryToHardcoverRating,

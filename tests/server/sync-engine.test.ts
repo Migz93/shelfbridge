@@ -850,6 +850,21 @@ test("a Grimmory outage does not flip an already-deferred local-only state back 
   ).get(shared.book_id, profileId) as { status: string | null; hardcover_status_id: number | null };
   assert.equal(stateAfter.status, null, "a Grimmory outage must not flip an already-deferred local-only state to UNREAD just because this run's Grimmory data is empty");
   assert.equal(stateAfter.hardcover_status_id, null);
+
+  db.prepare("UPDATE grimmory_connections SET password = ? WHERE profile_id = ?").run("sbenc:v2:damaged", profileId);
+  const runId = insertSyncRun(db, profileId);
+  await runSyncImpl(profileId, runId, false, createFakeAdapters({
+    fetchHardcoverUserId: async () => 42,
+    fetchHardcoverLibrary: async () => [hcBook({ status_id: 2, edition_id: 100, book: sharedBook })],
+    fetchHardcoverEditions: editionsMap,
+    fetchHardcoverLists: async () => []
+  }));
+
+  assert.equal(db.prepare("SELECT status FROM sync_runs WHERE id = ?").pluck().get(runId), "success");
+  const stateAfterCredentialFailure = db.prepare(
+    "SELECT status, hardcover_status_id FROM user_book_states WHERE book_id = ? AND profile_id = ? AND source_type = 'hardcover'"
+  ).get(shared.book_id, profileId);
+  assert.deepEqual(stateAfterCredentialFailure, stateBefore, "an unreadable saved password must preserve the local-only state");
 });
 
 test("a Grimmory outage does not let a justified Owned-list entry create a competing 'owned' row next to a preserved 'shared' row", async () => {
