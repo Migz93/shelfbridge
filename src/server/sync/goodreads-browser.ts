@@ -105,6 +105,8 @@ async function launch(state: SignIn): Promise<void> {
 }
 
 export async function startGoodreadsSignIn(owner: string, savedVersion: string): Promise<string> {
+  // A tab reload can lose its sign-in ID even if the browser is still open.
+  if (active?.owner === owner && !active.closing) await close(active);
   if (active) throw new GoodreadsBrowserError("A Goodreads sign-in is already open. Finish or cancel it first.", 409);
   const expiresAt = Date.now() + TIMEOUT_MS;
   const timer = setInterval(() => {
