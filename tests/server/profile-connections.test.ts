@@ -126,6 +126,7 @@ test("saved integration credentials stay encrypted and work through connection r
       const text = await response.text();
       for (const secret of Object.values(secrets)) assert.equal(text.includes(secret), false, pathname);
       assert.equal(text.includes("sbenc:v2:"), false, pathname);
+      assert.equal(text.includes("goodreads-test-secret"), false, pathname);
       return JSON.parse(text);
     }
 
@@ -136,19 +137,24 @@ test("saved integration credentials stay encrypted and work through connection r
     }), { ok: true });
     const settings = await request("/api/settings", "PATCH", {
       audiobookshelf: { baseUrl: upstream },
-      chaptarr: { baseUrl: upstream, apiKey: secrets.chaptarr }
+      chaptarr: { baseUrl: upstream, apiKey: secrets.chaptarr },
+      goodreads: { sessionCookie: "Cookie: session=goodreads-test-secret" }
     });
     assert.equal(settings.chaptarr.apiKeyConfigured, true);
+    assert.deepEqual(settings.goodreads, { sessionConfigured: true });
+    assert.deepEqual((await request("/api/settings")).goodreads, { sessionConfigured: true });
 
     const grimmory = db.prepare("SELECT password FROM grimmory_connections WHERE profile_id = ?").pluck();
     const hardcover = db.prepare("SELECT api_token FROM hardcover_connections WHERE profile_id = ?").pluck();
     const audiobookshelf = db.prepare("SELECT api_key FROM audiobookshelf_connections WHERE profile_id = ?").pluck();
     const chaptarr = db.prepare("SELECT value FROM app_settings WHERE key = 'chaptarr.apiKey'").pluck();
+    const goodreads = db.prepare("SELECT value FROM app_settings WHERE key = 'goodreads.sessionCookie'").pluck();
     for (const [value, secret] of [
       [grimmory.get(profileId), secrets.grimmory],
       [hardcover.get(profileId), secrets.hardcover],
       [audiobookshelf.get(profileId), secrets.audiobookshelf],
-      [chaptarr.get(), secrets.chaptarr]
+      [chaptarr.get(), secrets.chaptarr],
+      [goodreads.get(), "session=goodreads-test-secret"]
     ]) {
       assert.match(String(value), /^sbenc:v2:/);
       assert.notEqual(value, secret);
@@ -182,7 +188,8 @@ test("saved integration credentials stay encrypted and work through connection r
       grimmory: { password: "" }, hardcover: { apiToken: "" }, audiobookshelf: { apiKey: "" }
     });
     assert.equal((await request("/api/settings", "PATCH", { chaptarr: { apiKey: "" } })).chaptarr.apiKeyConfigured, false);
-    assert.deepEqual([grimmory.get(profileId), hardcover.get(profileId), audiobookshelf.get(profileId), chaptarr.get()], ["", "", "", ""]);
+    assert.deepEqual((await request("/api/settings", "PATCH", { goodreads: { sessionCookie: "" } })).goodreads, { sessionConfigured: false });
+    assert.deepEqual([grimmory.get(profileId), hardcover.get(profileId), audiobookshelf.get(profileId), chaptarr.get(), goodreads.get()], ["", "", "", "", ""]);
   });
 });
 

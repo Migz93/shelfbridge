@@ -9,7 +9,6 @@ type Db = ReturnType<typeof getDb>;
 // Some supported SQLite builds retain the historical 999-variable limit. The
 // reverse shelf query binds an ID list twice, so leave room for its fixed args.
 const SQLITE_ID_BATCH_SIZE = 400;
-const MAX_GOODREADS_SHELF_PAGES = 200;
 const HARDCOVER_LIST_WRITE_FAILURE_BUDGET = 5;
 
 function batches<T>(values: readonly T[]): T[][] {
@@ -72,27 +71,17 @@ export async function syncGoodreadsShelvesToGrimmory(
     const grimmoryBookIdSet = new Set<number>();
 
     try {
-      let page = 1;
-      let hasMore = true;
-      while (hasMore && page <= MAX_GOODREADS_SHELF_PAGES) {
-        const { books, hasMore: more } = await adapters.fetchShelfPage(goodreadsUserId, shelfName, page);
-        for (const book of books) {
-          let gId: number | undefined;
-          const goodreadsId = identifierVariants(book.goodreadsId).find((id) => grimmoryByGoodreadsId[id] !== undefined);
-          const isbn13 = normalizeValidIsbn(book.isbn13);
-          const isbn10 = normalizeValidIsbn(book.isbn10);
-          if (goodreadsId) gId = grimmoryByGoodreadsId[goodreadsId];
-          else if (isbn13 && grimmoryByIsbn13[isbn13]) gId = grimmoryByIsbn13[isbn13];
-          else if (isbn10 && grimmoryByIsbn10[isbn10]) gId = grimmoryByIsbn10[isbn10];
-          else { const norm = normalizeTitle(book.title); if (norm && grimmoryByTitle[norm]) gId = grimmoryByTitle[norm]; }
-          if (gId) grimmoryBookIdSet.add(gId);
-        }
-        hasMore = more;
-        page++;
-        if (hasMore) await new Promise((r) => setTimeout(r, 300));
-      }
-      if (hasMore) {
-        logger.warn("Stopped Goodreads shelf pagination at the safety limit", { profileId, shelfName, maxPages: MAX_GOODREADS_SHELF_PAGES });
+      const books = await adapters.fetchAllGoodreadsBooks(goodreadsUserId, [shelfName]);
+      for (const book of books) {
+        let gId: number | undefined;
+        const goodreadsId = identifierVariants(book.goodreadsId).find((id) => grimmoryByGoodreadsId[id] !== undefined);
+        const isbn13 = normalizeValidIsbn(book.isbn13);
+        const isbn10 = normalizeValidIsbn(book.isbn10);
+        if (goodreadsId) gId = grimmoryByGoodreadsId[goodreadsId];
+        else if (isbn13 && grimmoryByIsbn13[isbn13]) gId = grimmoryByIsbn13[isbn13];
+        else if (isbn10 && grimmoryByIsbn10[isbn10]) gId = grimmoryByIsbn10[isbn10];
+        else { const norm = normalizeTitle(book.title); if (norm && grimmoryByTitle[norm]) gId = grimmoryByTitle[norm]; }
+        if (gId) grimmoryBookIdSet.add(gId);
       }
     } catch (err) {
       logger.warn("Failed to fetch Goodreads shelf books for mapping", { profileId, shelfName, error: err });

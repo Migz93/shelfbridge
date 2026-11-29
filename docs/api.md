@@ -116,6 +116,7 @@ Returns the full application settings object.
   },
   "grimmory": { "baseUrl": "http://grimmory:8080", "addMenuLink": true },
   "download": { "baseUrl": "", "addMenuLink": true },
+  "goodreads": { "sessionConfigured": true },
   "sync": {
     "startupSyncEnabled": false,
     "historyRetentionDays": 7,
@@ -151,6 +152,7 @@ are updated; others are untouched.
   },
   "grimmory": { "baseUrl": "string", "addMenuLink": true },
   "download": { "baseUrl": "string", "addMenuLink": true },
+  "goodreads": { "sessionCookie": "string" },
   "sync": {
     "startupSyncEnabled": false,
     "historyRetentionDays": 7,
@@ -174,6 +176,10 @@ are updated; others are untouched.
 > **Reverse proxies:** Set `general.trustProxy` to `true` when ShelfBridge runs
 > behind a reverse proxy that sends `X-Forwarded-For`. Restart the container
 > after changing this setting.
+
+A settings patch can set `goodreads.sessionCookie` to the signed-in Goodreads
+Cookie request header or an empty string to clear it. Settings responses
+return `goodreads.sessionConfigured` and keep the cookie private.
 
 ### `POST /api/settings/grimmory/test`
 
@@ -324,8 +330,8 @@ section. `usesLegacyToken` indicates whether the configured Hardcover credential
 is a legacy Authorization value rather than a personal-access token.
 
 Goodreads connections include `goodreadsUserId`, `goodreadsUsername`, and
-optional `syncShelfName`; the username is parsed from the public RSS
-channel when available.
+optional `syncShelfName`. The display name comes from the signed-in Goodreads
+shelf page.
 
 `syncSettings.syncWriteTagEnabled` controls the Grimmory-tab `Write Tag` setting.
 When true, matched books from the profile's scoped Hardcover and/or Goodreads
@@ -483,12 +489,12 @@ returns a failed `TestResult`.
 
 **Response** — `TestResult`
 ```json
-{ "ok": true, "message": "Goodreads profile found for Alice", "username": "Alice" }
+{ "ok": true, "message": "Goodreads shelves are accessible for Alice.", "username": "Alice" }
 ```
 
 `username` is included only when ShelfBridge can parse a display name from the
-Goodreads RSS channel title. On success, the parsed value is stored on the
-profile as `goodreadsUsername`.
+Goodreads shelf page. The test uses the global Goodreads session. A successful
+test of the saved user ID stores the display name as `goodreadsUsername`.
 
 ### `POST /api/profiles/:id/test/audiobookshelf`
 

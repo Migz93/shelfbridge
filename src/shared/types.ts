@@ -24,6 +24,7 @@ export interface ProfileSummary {
   grimmoryStatus: ConnectionStatus;
   hardcoverStatus: ConnectionStatus;
   goodreadsLinked: boolean;
+  goodreadsStatus: ConnectionStatus;
   syncEnabled: boolean;
   lastSyncAt: string | null;
   lastSyncStatus: "success" | "error" | "running" | null;
@@ -382,6 +383,9 @@ export interface AppSettings {
   audiobookshelf: {
     baseUrl: string;
     addMenuLink: boolean;
+  };
+  goodreads: {
+    sessionConfigured: boolean;
   };
 }
 

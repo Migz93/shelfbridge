@@ -1051,7 +1051,7 @@ function UserBookRelationshipCard({
               <>
                 <DrawerRow label="Shelf" value={relationship.goodreadsShelf} />
                 <DrawerRow label="Rating" value={ratingValue(relationship.goodreadsRating)} />
-                <DrawerRow label="Read At" value={formatDateShort(relationship.goodreadsReadAt)} />
+                <DrawerRow label="Read At" value={formatGoodreadsReadDate(relationship.goodreadsReadAt)} />
                 <DrawerRow label="Updated" value={formatDateShort(relationship.goodreadsUpdatedAt)} />
               </>
             )}
@@ -1219,6 +1219,13 @@ function DuplicateReviewSection({
       </div>
     </section>
   );
+}
+
+function formatGoodreadsReadDate(value: string | null): string {
+  if (value && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(value)) {
+    return new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(value));
+  }
+  return formatDateShort(value);
 }
 
 function ratingValue(value: number | null | undefined, scale = 5): string | null {

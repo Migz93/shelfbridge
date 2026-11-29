@@ -205,6 +205,7 @@ function buildProfileSummary(profileId: number): ProfileSummary | null {
     grimmoryStatus: (grimmory?.status as ProfileSummary["grimmoryStatus"]) ?? "missing",
     hardcoverStatus: (hardcover?.status as ProfileSummary["hardcoverStatus"]) ?? "missing",
     goodreadsLinked: Boolean(goodreads?.enabled),
+    goodreadsStatus: goodreads?.enabled ? goodreads.status as ConnectionStatus : "missing",
     syncEnabled: Boolean(syncSettings?.schedule_enabled),
     lastSyncAt: lastRun?.started_at ?? null,
     lastSyncStatus: (lastRun?.status as ProfileSummary["lastSyncStatus"]) ?? null,
@@ -433,7 +434,10 @@ router.patch("/:id", async (req, res) => {
     if (existing) {
       const updates: string[] = [];
       const vals: unknown[] = [];
-      if (gr.goodreadsUserId !== undefined) { updates.push("goodreads_user_id = ?", "status = 'untested'"); vals.push(gr.goodreadsUserId); }
+      if (gr.goodreadsUserId !== undefined) {
+        updates.push("status = CASE WHEN goodreads_user_id <> ? THEN 'untested' ELSE status END", "goodreads_user_id = ?");
+        vals.push(gr.goodreadsUserId, gr.goodreadsUserId);
+      }
       if (gr.enabled !== undefined) { updates.push("enabled = ?"); vals.push(gr.enabled ? 1 : 0); }
       if (gr.syncShelfName !== undefined) { updates.push("sync_shelf_name = ?"); vals.push(gr.syncShelfName?.trim() || null); }
       if (gr.targetShelfName !== undefined) { updates.push("target_shelf_name = ?"); vals.push(gr.targetShelfName?.trim() || null); }
@@ -551,7 +555,7 @@ router.get("/:id/goodreads/shelves", async (req, res) => {
     const shelves = await fetchGoodreadsCustomShelves(gr.goodreads_user_id);
     res.json({ shelves });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+    res.status(502).json({ formErrors: [err instanceof Error ? err.message : "Could not read Goodreads shelves."] });
   }
 });
 
@@ -753,11 +757,14 @@ router.post("/:id/test/goodreads", async (req, res) => {
 
   const result = await testGoodreadsUser(userId);
 
-  if (stored) {
+  if (stored && stored.goodreads_user_id === userId) {
     const now = new Date().toISOString();
-    const username = result.ok ? result.username ?? null : stored.goodreads_username;
-    db.prepare("UPDATE goodreads_connections SET status = ?, last_tested_at = ?, last_success_at = ?, goodreads_username = ? WHERE profile_id = ?")
-      .run(result.ok ? "connected" : "failed", now, result.ok ? now : stored.last_success_at, username, id);
+    db.prepare(`
+      UPDATE goodreads_connections
+      SET status = ?, last_tested_at = ?,
+          last_success_at = COALESCE(?, last_success_at), goodreads_username = COALESCE(?, goodreads_username)
+      WHERE profile_id = ? AND goodreads_user_id = ?
+    `).run(result.ok ? "connected" : "failed", now, result.ok ? now : null, result.username ?? null, id, userId);
   }
 
   res.json(result);

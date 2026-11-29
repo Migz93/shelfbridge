@@ -5,6 +5,7 @@ import { enqueueImageCacheTask } from "../image-cache.js";
 import { GOODREADS_TO_GRIMMORY } from "./matcher.js";
 import { normalizeTitle, normalizeSeriesNumber } from "./normalization.js";
 import type { getDb } from "../db/index.js";
+import { GOODREADS_SESSION_COOKIE } from "../security/credentials.js";
 import type { SyncAdapters } from "./adapters.js";
 import type { getUserState, upsertBookSource } from "./repository.js";
 import type { cacheSourceCover } from "./covers.js";
@@ -66,19 +67,22 @@ const syncGoodreadsStatus = !!(profile["sync_goodreads_status_enabled"] as numbe
 if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
   const goodreadsShelves = goodreadsSyncShelfName ? [goodreadsSyncShelfName] : undefined;
   logger.info("Fetching Goodreads library", { profileId, goodreadsUserId, shelfFilter: goodreadsSyncShelfName });
+  const readSessionVersion = db.prepare("SELECT value FROM app_settings WHERE key = ?").pluck();
+  const sessionVersion = readSessionVersion.get(GOODREADS_SESSION_COOKIE);
+  const readConnection = db.prepare("SELECT goodreads_user_id, sync_shelf_name, enabled FROM goodreads_connections WHERE profile_id = ?");
+  function configurationUnchanged(): boolean {
+    const current = readConnection.get(profileId) as { goodreads_user_id: string; sync_shelf_name: string | null; enabled: number } | undefined;
+    return current?.enabled === 1
+      && current.goodreads_user_id === goodreadsUserId
+      && (current.sync_shelf_name?.trim() || null) === goodreadsSyncShelfName
+      && readSessionVersion.get(GOODREADS_SESSION_COOKIE) === sessionVersion;
+  }
   try {
     const goodreadsBooks = await adapters.fetchAllGoodreadsBooks(goodreadsUserId, goodreadsShelves);
+    if (!configurationUnchanged()) return grimmoryShelvesCleared;
+    db.prepare("UPDATE goodreads_connections SET status = 'connected', last_success_at = ? WHERE profile_id = ?")
+      .run(new Date().toISOString(), profileId);
     logger.info("Goodreads library fetched", { profileId, count: goodreadsBooks.length, shelfFilter: goodreadsSyncShelfName });
-
-    // A selected shelf is intentionally only a subset of the Goodreads library.
-    // It may enrich the selected books, but it must never prune state for books
-    // on the user's other shelves.
-    pruneGoodreadsUserStatesMissingFromFetch(
-      db,
-      profileId,
-      new Set(goodreadsBooks.map((b) => b.goodreadsId)),
-      goodreadsSyncShelfName ? "partial" : "complete"
-    );
 
     // Build lookup indexes from existing book_sources and user_book_states for matching
     type LinkLookup = { book_id: number; ustate_id: number | null };
@@ -425,6 +429,13 @@ if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
       }
     }
     logger.info("Goodreads enrichment complete", { profileId, goodreadsMatched, goodreadsUnmatched });
+    if (!configurationUnchanged()) return grimmoryShelvesCleared;
+    if (!dryRun) {
+      // A complete named shelf is authoritative only for its own stored membership.
+      pruneGoodreadsUserStatesMissingFromFetch(
+        db, profileId, new Set(goodreadsBooks.map((book) => book.goodreadsId)), "complete", goodreadsSyncShelfName
+      );
+    }
 
     if (grimmoryAvailable && hasGrimmory && grimmoryToken) {
       db.prepare("UPDATE user_book_states SET grimmory_shelves = NULL WHERE profile_id = ? AND source_type = 'grimmory'").run(profileId);
@@ -432,8 +443,9 @@ if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
       await syncGoodreadsShelvesToGrimmory(db, profileId, goodreadsUserId, baseUrl, grimmoryToken, dryRun, adapters);
     }
   } catch (err) {
+    if (configurationUnchanged()) db.prepare("UPDATE goodreads_connections SET status = 'failed' WHERE profile_id = ?").run(profileId);
     counters.sourceFailures++;
-    logger.warn("Goodreads unavailable; preserving Goodreads data for this sync run", { profileId, error: err });
+    logger.warn("Goodreads source failed for this sync run", { profileId, error: err });
     recordEvent(db, runId, profileId, "Goodreads", "api_failure", "goodreads", "source_unavailable", { source: "goodreads", error: String(err) });
   }
   }

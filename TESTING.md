@@ -315,11 +315,15 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 |---|---|
 | Ownership resolution | Active, finished, and Audiobookshelf-owned siblings select one safe owner for a shared Hardcover record without input-order dependence. |
 
-### `tests/server/goodreads-xml.test.ts` — Goodreads XML decoding
+### `tests/server/goodreads-shelves.test.ts` — Signed-in Goodreads shelf snapshots
 
-| Test | What it checks |
+| Check | Coverage |
 |---|---|
-| XML entities | Named and numeric XML entities decode once while invalid or out-of-range code points stay safe. |
+| Shared shelf data | Reads the tracked member's star rating and month-only date, book and series details, ISBNs, and cover |
+| 274-book shelf | Fetches three pages, switches to Goodreads' canonical tag filter, and sends the session only to Goodreads |
+| Invalid snapshots | Rejects missing rows, repeated books, changing totals, and wrong-profile pages |
+| Expired session | Reports that the saved session needs replacing without forwarding it |
+| Full library | Uses the All view's result count and recovers read state from the member's exclusive shelf pages |
 
 ### `tests/server/grimmory-state.test.ts` — Grimmory state ownership conflicts
 
@@ -459,6 +463,7 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 | Changed Goodreads shelf | A changed Goodreads shelf writes its mapped status to the matched Grimmory book and persists local state. |
 | Matched-book ISBN update reconciled | A matched Goodreads book's newly-reported ISBN — not just newly-created sources — is reconciled, merging it with the existing book that now shares that ISBN. |
 | Invalid ISBN enrichment isolation | A checksum-invalid ISBN cannot attach an incoming Goodreads book to an unrelated existing source. |
+| Verified shelf removal | A failed fetch or dry run keeps memberships. A complete named shelf can prune its own missing entries and preserves other shelves and book identities. |
 
 ### `tests/server/chaptarr-orphan-cleanup.test.ts` — Chaptarr source removal cleanup
 

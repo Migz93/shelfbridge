@@ -2,6 +2,11 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 
 export const CHAPTARR_API_KEY = "chaptarr.apiKey";
+export const GOODREADS_SESSION_COOKIE = "goodreads.sessionCookie";
+
+export function isGlobalCredential(key: string): key is typeof CHAPTARR_API_KEY | typeof GOODREADS_SESSION_COOKIE {
+  return key === CHAPTARR_API_KEY || key === GOODREADS_SESSION_COOKIE;
+}
 const PREFIX = "sbenc:v2:";
 const KEY_BYTES = 32;
 const NONCE_BYTES = 12;
@@ -12,7 +17,8 @@ type CredentialField =
   | "grimmory.refreshToken"
   | "hardcover.apiToken"
   | "audiobookshelf.apiKey"
-  | typeof CHAPTARR_API_KEY;
+  | typeof CHAPTARR_API_KEY
+  | typeof GOODREADS_SESSION_COOKIE;
 type CredentialOwner = number | "global";
 
 export class CredentialStorageError extends Error {}

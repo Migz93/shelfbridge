@@ -13,7 +13,13 @@ router.get("/", (_req, res) => {
     WITH all_books AS (
       SELECT DISTINCT book_id FROM book_sources
       WHERE book_id IS NOT NULL
-        AND source_type IN ('grimmory', 'hardcover', 'goodreads')
+        AND (
+          source_type IN ('grimmory', 'hardcover')
+          OR (source_type = 'goodreads' AND EXISTS (
+            SELECT 1 FROM user_book_states
+            WHERE book_id = book_sources.book_id AND profile_id = book_sources.source_instance_id AND source_type = 'goodreads'
+          ))
+        )
     ),
     book_profile AS (
       SELECT ab.book_id, p.id AS profile_id
@@ -37,7 +43,7 @@ router.get("/", (_req, res) => {
       hc_src.source_media_type AS hardcover_media_type,
       hc_src.isbn13 AS hardcover_isbn13,
       gr_src.external_id AS goodreads_book_id,
-      gr_src.goodreads_book_link,
+      CASE WHEN gr_ubs.id IS NOT NULL THEN gr_src.goodreads_book_link END AS goodreads_book_link,
       CAST(chap_src.external_id AS INTEGER) AS chaptarr_book_id,
       chap_src.source_media_type AS chaptarr_media_type,
       chap_src.chaptarr_monitored,

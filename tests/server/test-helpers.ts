@@ -89,7 +89,7 @@ export function createFakeAdapters(overrides: Partial<SyncAdapters>): SyncAdapte
     "testGrimmoryLogin", "fetchGrimmoryBooks", "updateGrimmoryStatus", "updateGrimmoryRating",
     "fetchGrimmoryShelfBookIds", "fetchGrimmoryShelfList", "ensureGrimmoryShelf", "addBooksToGrimmoryShelf", "fetchGrimmoryProgress",
     "updateGrimmoryProgress", "clearGrimmoryProgress", "addGrimmoryTag", "fetchAllGoodreadsBooks",
-    "fetchShelfPage", "syncChaptarrStatus", "fetchAudiobookshelfLibraries", "fetchAudiobookshelfLibraryItems",
+    "syncChaptarrStatus", "fetchAudiobookshelfLibraries", "fetchAudiobookshelfLibraryItems",
     "fetchAudiobookshelfAllProgress"
   ];
   const stub: Record<string, unknown> = {

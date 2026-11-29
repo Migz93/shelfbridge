@@ -25,7 +25,7 @@ import {
   clearGrimmoryProgress,
   addGrimmoryTag
 } from "./grimmory.js";
-import { fetchAllGoodreadsBooks, fetchShelfPage } from "./goodreads.js";
+import { fetchAllGoodreadsBooks } from "./goodreads.js";
 import { syncChaptarrStatus } from "./chaptarr.js";
 import {
   fetchAudiobookshelfLibraries,
@@ -63,7 +63,6 @@ export interface SyncAdapters {
   clearGrimmoryProgress: typeof clearGrimmoryProgress;
   addGrimmoryTag: typeof addGrimmoryTag;
   fetchAllGoodreadsBooks: typeof fetchAllGoodreadsBooks;
-  fetchShelfPage: typeof fetchShelfPage;
   syncChaptarrStatus: typeof syncChaptarrStatus;
   fetchAudiobookshelfLibraries: typeof fetchAudiobookshelfLibraries;
   fetchAudiobookshelfLibraryItems: typeof fetchAudiobookshelfLibraryItems;
@@ -78,7 +77,7 @@ export const defaultAdapters: SyncAdapters = {
   fetchGrimmoryBooks, updateGrimmoryStatus, updateGrimmoryRating,
   fetchGrimmoryShelfBookIds, fetchGrimmoryShelfList, ensureGrimmoryShelf, addBooksToGrimmoryShelf,
   fetchGrimmoryProgress, updateGrimmoryProgress, clearGrimmoryProgress,
-  addGrimmoryTag, fetchAllGoodreadsBooks, fetchShelfPage, syncChaptarrStatus,
+  addGrimmoryTag, fetchAllGoodreadsBooks, syncChaptarrStatus,
   fetchAudiobookshelfLibraries, fetchAudiobookshelfLibraryItems,
   fetchAudiobookshelfAllProgress
 };

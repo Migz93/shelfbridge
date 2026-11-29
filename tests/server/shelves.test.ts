@@ -74,7 +74,11 @@ test("Goodreads shelf sync does not match books solely through an invalid ISBN",
 
     const added: number[][] = [];
     await syncGoodreadsShelvesToGrimmory(db, profileId, "reader", "https://grim", "token", false, createFakeAdapters({
-      fetchShelfPage: async () => ({ books: [{ goodreadsId: "other-id", title: "Unrelated title", author: null, isbn13: "9781402894629", isbn10: null, seriesName: null, seriesNumber: null }], hasMore: false }),
+      fetchAllGoodreadsBooks: async () => [{
+        goodreadsId: "other-id", title: "Unrelated title", author: null, isbn13: "9781402894629", isbn10: null,
+        seriesName: null, seriesNumber: null, shelf: "read", rating: null, readAt: null, dateAdded: null, updatedAt: null,
+        coverUrl: null, bookLink: "https://www.goodreads.com/book/show/1"
+      }],
       fetchGrimmoryShelfBookIds: async () => [],
       addBooksToGrimmoryShelf: async (_base, _token, ids) => { added.push(ids); }
     }));

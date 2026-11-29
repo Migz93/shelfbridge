@@ -687,7 +687,13 @@ function fetchRows(bookIds?: number[]): DbBookRow[] {
     WITH all_books AS (
       SELECT DISTINCT book_id FROM book_sources
       WHERE book_id IS NOT NULL
-        AND source_type IN ('grimmory', 'hardcover', 'goodreads')
+        AND (
+          source_type IN ('grimmory', 'hardcover')
+          OR (source_type = 'goodreads' AND EXISTS (
+            SELECT 1 FROM user_book_states
+            WHERE book_id = book_sources.book_id AND profile_id = book_sources.source_instance_id AND source_type = 'goodreads'
+          ))
+        )
         ${bookIdFilter}
     ),
     book_profile AS (
@@ -731,7 +737,7 @@ function fetchRows(bookIds?: number[]): DbBookRow[] {
       hc_src.hardcover_slug AS book_hardcover_slug,
       -- Goodreads source (book-level)
       gr_src.external_id     AS goodreads_book_id,
-      gr_src.goodreads_book_link,
+      CASE WHEN gr_ubs.id IS NOT NULL THEN gr_src.goodreads_book_link END AS goodreads_book_link,
       gr_src.isbn13          AS goodreads_isbn13,
       gr_src.isbn10          AS goodreads_isbn10,
       gr_src.external_id     AS book_goodreads_book_id,
