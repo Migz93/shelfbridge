@@ -23,7 +23,7 @@ function localISOTimestamp(): string {
 
 function redactSecrets(value: unknown, seen = new WeakSet<object>()): unknown {
   if (typeof value === "string") {
-    return value.startsWith("sbenc:v1:") ? "[REDACTED]" : value;
+    return /^sbenc:v[0-9]+:/.test(value) ? "[REDACTED]" : value;
   }
   if (!value || typeof value !== "object") return value;
   if (value instanceof Error) {

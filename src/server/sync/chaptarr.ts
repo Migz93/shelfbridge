@@ -20,12 +20,12 @@ async function chaptarrGet<T>(baseUrl: string, apiKey: string, path: string): Pr
   const res = await fetchIntegration(url, {
     headers: { "X-Api-Key": apiKey },
     signal: AbortSignal.timeout(20_000),
-  });
+  }).catch(() => { throw new Error(`Could not reach Chaptarr for ${path}`); });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Chaptarr ${path} → ${res.status} ${res.statusText}: ${text.slice(0, 300)}`);
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`Chaptarr ${path} → HTTP ${res.status}`);
   }
-  return res.json() as Promise<T>;
+  return res.json().catch(() => { throw new Error(`Chaptarr ${path} returned invalid JSON`); }) as Promise<T>;
 }
 
 export async function testChaptarrConnection(baseUrl: string, apiKey: string): Promise<{ ok: boolean; message: string }> {

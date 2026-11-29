@@ -1,3 +1,4 @@
+import { encryptCredential } from "../../src/server/security/credentials.js";
 import type Database from "better-sqlite3";
 import type { SyncAdapters } from "../../src/server/sync/adapters.js";
 
@@ -50,7 +51,7 @@ export function seedSyncSettings(
 
 /** Inserts a Hardcover connection. */
 export function seedHardcoverConnection(db: Database.Database, profileId: number, token = "hc-test-token", ownedImportEnabled = false): void {
-  db.prepare("INSERT INTO hardcover_connections (profile_id, api_token, owned_import_enabled) VALUES (?, ?, ?)").run(profileId, token, ownedImportEnabled ? 1 : 0);
+  db.prepare("INSERT INTO hardcover_connections (profile_id, api_token, owned_import_enabled) VALUES (?, ?, ?)").run(profileId, encryptCredential(db, "hardcover.apiToken", profileId, token), ownedImportEnabled ? 1 : 0);
 }
 
 /** Inserts a Grimmory connection. */
@@ -62,7 +63,8 @@ export function seedGrimmoryConnection(
   db.prepare(`
     INSERT INTO grimmory_connections (profile_id, base_url, username, password)
     VALUES (?, ?, ?, ?)
-  `).run(profileId, fields.baseUrl ?? "https://grimmory.example.com", fields.username ?? "testuser", fields.password ?? "test-password");
+  `).run(profileId, fields.baseUrl ?? "https://grimmory.example.com", fields.username ?? "testuser",
+    encryptCredential(db, "grimmory.password", profileId, fields.password ?? "test-password"));
 }
 
 export function insertSyncRun(db: Database.Database, profileId: number, dryRun = false): number {

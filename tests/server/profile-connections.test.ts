@@ -12,6 +12,7 @@ process.env["DATA_DIR"] = dataDir;
 const { getDb } = await import("../../src/server/db/index.js");
 const { logger } = await import("../../src/server/logger.js");
 const profilesRouter = (await import("../../src/server/routes/profiles.js")).default;
+const settingsRouter = (await import("../../src/server/routes/settings.js")).default;
 const { seedProfile } = await import("./test-helpers.js");
 
 const db = getDb();
@@ -25,24 +26,28 @@ test.after(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-test("Grimmory connection tests return only the connection result", async () => {
-  const profileId = seedProfile(db);
+async function withServer(
+  run: (baseUrl: string) => Promise<void>,
+  configure?: (app: ReturnType<typeof express>) => void
+): Promise<void> {
   const app = express();
   app.use(express.json());
   app.use("/api/profiles", profilesRouter);
-  app.post("/api/v1/auth/login", (req, res) => {
-    if (req.body.username === "invalid-json") {
-      res.type("json").send('{"accessToken":"provided-by-upstream","refreshToken":"also-provided-by-upstream"');
-      return;
-    }
-    res.json({ accessToken: "provided-by-upstream", refreshToken: "also-provided-by-upstream" });
-  });
-
+  app.use("/api/settings", settingsRouter);
+  configure?.(app);
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const listener = app.listen(0, "127.0.0.1", () => resolve(listener));
   });
   try {
-    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+test("Grimmory connection tests return only the connection result", async () => {
+  const profileId = seedProfile(db);
+  await withServer(async (baseUrl) => {
     for (const [username, expected] of [
       ["test-user", { ok: true, message: "Logged in as test-user" }],
       ["invalid-json", { ok: false, message: "Could not complete Grimmory login" }]
@@ -55,7 +60,128 @@ test("Grimmory connection tests return only the connection result", async () => 
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), expected);
     }
-  } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
+  }, (app) => {
+    app.post("/api/v1/auth/login", (req, res) => {
+      if (req.body.username === "invalid-json") {
+        res.type("json").send('{"accessToken":"provided-by-upstream","refreshToken":"also-provided-by-upstream"');
+        return;
+      }
+      res.json({ accessToken: "provided-by-upstream", refreshToken: "also-provided-by-upstream" });
+    });
+  });
+});
+
+test("saved integration credentials stay encrypted and work through connection routes", async (t) => {
+  const profileId = seedProfile(db, "Integration test profile");
+  const secrets = {
+    grimmory: "grimmory-test-secret",
+    hardcover: "hc_pat_test-secret",
+    audiobookshelf: "audiobookshelf-test-secret",
+    chaptarr: "chaptarr-test-secret",
+    legacyHardcover: "legacy-test-token",
+    unsaved: "unsaved-test-secret"
+  };
+  const upstream = "https://integration.example";
+  const originalFetch = globalThis.fetch;
+  const authByPath = new Map<string, string>();
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    if (url.hostname === "127.0.0.1") return originalFetch(input, init);
+    const headers = new Headers(init?.headers);
+
+    if (url.hostname === "api.hardcover.app") {
+      authByPath.set(url.pathname, headers.get("authorization") ?? "");
+      return Response.json({ data: { me: [{ id: 1, username: "Reader", lists: [{ id: 2, name: "Reading", slug: "reading" }] }] } });
+    }
+
+    assert.equal(url.origin, upstream);
+    switch (url.pathname) {
+      case "/api/v1/auth/login":
+        authByPath.set(url.pathname, JSON.parse(String(init?.body)).password);
+        return Response.json({ accessToken: "mock-access-token", refreshToken: "mock-refresh-token" });
+      case "/api/me":
+        authByPath.set(url.pathname, headers.get("authorization") ?? "");
+        return Response.json({ id: "reader", username: "Reader", type: "user" });
+      case "/api/v1/system/status": {
+        const key = headers.get("x-api-key") ?? "";
+        authByPath.set(url.pathname, key);
+        return key === secrets.unsaved
+          ? new Response(`Rejected key: ${key}`, { status: 401 })
+          : Response.json({ appName: "Chaptarr", version: "1" });
+      }
+      default:
+        throw new Error("Unexpected test request");
+    }
+  });
+
+  await withServer(async (baseUrl) => {
+    const profile = `/api/profiles/${profileId}`;
+    async function request(pathname: string, method = "GET", body?: object) {
+      const response = await fetch(baseUrl + pathname, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      assert.equal(response.status, 200, pathname);
+      const text = await response.text();
+      for (const secret of Object.values(secrets)) assert.equal(text.includes(secret), false, pathname);
+      assert.equal(text.includes("sbenc:v2:"), false, pathname);
+      return JSON.parse(text);
+    }
+
+    assert.deepEqual(await request(profile, "PATCH", {
+      grimmory: { baseUrl: upstream, username: "reader", password: secrets.grimmory },
+      hardcover: { apiToken: secrets.hardcover },
+      audiobookshelf: { apiKey: secrets.audiobookshelf }
+    }), { ok: true });
+    const settings = await request("/api/settings", "PATCH", {
+      audiobookshelf: { baseUrl: upstream },
+      chaptarr: { baseUrl: upstream, apiKey: secrets.chaptarr }
+    });
+    assert.equal(settings.chaptarr.apiKeyConfigured, true);
+
+    const grimmory = db.prepare("SELECT password FROM grimmory_connections WHERE profile_id = ?").pluck();
+    const hardcover = db.prepare("SELECT api_token FROM hardcover_connections WHERE profile_id = ?").pluck();
+    const audiobookshelf = db.prepare("SELECT api_key FROM audiobookshelf_connections WHERE profile_id = ?").pluck();
+    const chaptarr = db.prepare("SELECT value FROM app_settings WHERE key = 'chaptarr.apiKey'").pluck();
+    for (const [value, secret] of [
+      [grimmory.get(profileId), secrets.grimmory],
+      [hardcover.get(profileId), secrets.hardcover],
+      [audiobookshelf.get(profileId), secrets.audiobookshelf],
+      [chaptarr.get(), secrets.chaptarr]
+    ]) {
+      assert.match(String(value), /^sbenc:v2:/);
+      assert.notEqual(value, secret);
+    }
+
+    assert.equal((await request(profile)).hardcover.usesLegacyToken, false);
+    assert.equal((await request(profile + "/test/grimmory", "POST", {})).ok, true);
+    assert.equal(authByPath.get("/api/v1/auth/login"), secrets.grimmory);
+    assert.equal((await request(profile + "/test/grimmory", "POST", { password: secrets.unsaved })).ok, true);
+    assert.equal(authByPath.get("/api/v1/auth/login"), secrets.unsaved);
+    assert.deepEqual(await request(profile + "/hardcover/lists"), { lists: [{ id: 2, name: "Reading", slug: "reading" }] });
+    assert.equal(authByPath.get("/v1/graphql"), `Bearer ${secrets.hardcover}`);
+    assert.equal((await request(profile + "/test/audiobookshelf", "POST", {})).ok, true);
+    assert.equal(authByPath.get("/api/me"), `Bearer ${secrets.audiobookshelf}`);
+    assert.equal((await request("/api/settings/chaptarr/test", "POST", {})).ok, true);
+    assert.equal(authByPath.get("/api/v1/system/status"), secrets.chaptarr);
+    assert.deepEqual(await request("/api/settings/chaptarr/test", "POST", { apiKey: secrets.unsaved }), {
+      ok: false, message: "Chaptarr /api/v1/system/status → HTTP 401"
+    });
+    assert.equal(authByPath.get("/api/v1/system/status"), secrets.unsaved);
+
+    const previous = grimmory.get(profileId);
+    await request(profile, "PATCH", { displayName: "Renamed profile" });
+    assert.equal(grimmory.get(profileId), previous);
+    await request(profile, "PATCH", { grimmory: { password: secrets.grimmory }, hardcover: { apiToken: secrets.legacyHardcover } });
+    assert.notEqual(grimmory.get(profileId), previous);
+    assert.equal((await request(profile)).hardcover.usesLegacyToken, true);
+    assert.equal((await request(profile + "/test/hardcover", "POST", {})).ok, true);
+    assert.equal(authByPath.get("/v1/graphql"), secrets.legacyHardcover);
+    await request(profile, "PATCH", {
+      grimmory: { password: "" }, hardcover: { apiToken: "" }, audiobookshelf: { apiKey: "" }
+    });
+    assert.equal((await request("/api/settings", "PATCH", { chaptarr: { apiKey: "" } })).chaptarr.apiKeyConfigured, false);
+    assert.deepEqual([grimmory.get(profileId), hardcover.get(profileId), audiobookshelf.get(profileId), chaptarr.get()], ["", "", "", ""]);
+  });
 });

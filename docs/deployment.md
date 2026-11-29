@@ -102,3 +102,31 @@ When ShelfBridge runs behind a reverse proxy such as Nginx, Traefik, or Caddy,
 enable **Settings → General → Network → Trust Proxy** and restart the container.
 This makes Express trust one proxy hop so rate limiting uses the real client IP
 from `X-Forwarded-For` headers without accepting arbitrary proxy chains.
+
+## Credential backup and restore
+
+Use a consistent SQLite snapshot, such as one produced by SQLite's backup API
+or `VACUUM INTO`. For a filesystem copy, stop ShelfBridge and verify the WAL
+has been checkpointed before copying the database file. Copying the main file
+alone while ShelfBridge is writing can miss committed changes. A consistent
+snapshot taken after the upgrade contains the key and encrypted integration
+credentials together. No separate key file or environment variable is needed.
+
+Migration 8 changes stored credentials to encrypted values in one transaction.
+The pre-migration snapshot and other older backups may contain plaintext.
+SQLite's secure-delete mode reduces plaintext remnants in pages rewritten
+during the migration. Older WAL frames, filesystem snapshots and backups may
+still contain plaintext, so protect those copies and follow your backup
+retention policy.
+
+To roll back to a build that predates migration 8, stop ShelfBridge and restore
+a compatible pre-upgrade snapshot before starting the older build. The older
+build cannot open the newer schema. Restoring the snapshot also reverts
+database changes made after it was taken.
+
+Early versions that used a separate credential key require a backup and its
+original key to be restored together with the matching older build. Recover
+those credentials there, then re-enter them into a current instance or use
+the compatible migration procedure for that historical release. A current
+backup whose integration key is missing requires a complete backup that
+contains its matching key.

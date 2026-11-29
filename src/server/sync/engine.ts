@@ -1,3 +1,4 @@
+import { decryptCredential } from "../security/credentials.js";
 import { getDb, getSetting } from "../db/index.js";
 import { reconcileBookIdentities } from "../db/bookIdentity.js";
 import { logger } from "../logger.js";
@@ -128,8 +129,8 @@ export async function runSyncImpl(
 
     const baseUrl = (profile["grimmory_base_url"] as string | null) || getSetting("grimmory.baseUrl", "");
     const username = profile["username"] as string | null;
-    const password = (profile["password"] as string | null) ?? "";
-    const hardcoverToken = (profile["hardcover_token"] as string | null) ?? "";
+    const password = decryptCredential(db, "grimmory.password", profileId, (profile["password"] as string | null) ?? "");
+    const hardcoverToken = decryptCredential(db, "hardcover.apiToken", profileId, (profile["hardcover_token"] as string | null) ?? "");
     const conflictStrategy = (profile["conflict_strategy"] as ConflictStrategy | null)
       ?? (getSetting("sync.conflictStrategy", "latest_wins") as ConflictStrategy);
     const writeTagEnabled = !!(profile["sync_write_tag_enabled"] as number | null);
@@ -141,7 +142,7 @@ export async function runSyncImpl(
     const hasHardcover = !!hardcoverToken;
 
     const absBaseUrl = getSetting("audiobookshelf.baseUrl", "");
-    const absApiKey = (profile["abs_api_key"] as string | null) ?? "";
+    const absApiKey = decryptCredential(db, "audiobookshelf.apiKey", profileId, (profile["abs_api_key"] as string | null) ?? "");
     const hasAbs = !!(absBaseUrl && absApiKey);
 
     const counters: SyncCounters = { written: 0, skipped: 0, superseded: 0, sourceFailures: 0 };
