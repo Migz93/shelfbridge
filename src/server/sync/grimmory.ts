@@ -60,7 +60,7 @@ export async function testGrimmoryServer(baseUrl: string): Promise<TestResult> {
   }
 }
 
-export async function testGrimmoryLogin(baseUrl: string, username: string, password: string): Promise<TestResult & { accessToken?: string; refreshToken?: string }> {
+export async function testGrimmoryLogin(baseUrl: string, username: string, password: string): Promise<TestResult & { accessToken?: string }> {
   try {
     const url = baseUrl.replace(/\/$/, "");
     const res = await fetchIntegration(`${url}/api/v1/auth/login`, {
@@ -72,14 +72,15 @@ export async function testGrimmoryLogin(baseUrl: string, username: string, passw
     if (!res.ok) {
       return { ok: false, message: `Login failed: HTTP ${res.status}` };
     }
-    const data = await res.json() as { accessToken?: string; refreshToken?: string };
-    if (!data.accessToken) {
+    const data = await res.json() as { accessToken?: unknown } | null;
+    if (typeof data?.accessToken !== "string" || !data.accessToken) {
       return { ok: false, message: "Login response missing access token" };
     }
-    return { ok: true, message: `Logged in as ${username}`, accessToken: data.accessToken, refreshToken: data.refreshToken };
-  } catch (err) {
-    logger.warn("Grimmory login test failed", { error: err });
-    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    return { ok: true, message: `Logged in as ${username}`, accessToken: data.accessToken };
+  } catch {
+    // A parser error can contain part of the upstream authentication response.
+    logger.warn("Could not complete Grimmory login");
+    return { ok: false, message: "Could not complete Grimmory login" };
   }
 }
 

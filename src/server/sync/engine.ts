@@ -1,3 +1,4 @@
+import { CredentialStorageError, decryptCredential } from "../security/credentials.js";
 import { getDb, getSetting } from "../db/index.js";
 import { reconcileBookIdentities } from "../db/bookIdentity.js";
 import { logger } from "../logger.js";
@@ -126,26 +127,47 @@ export async function runSyncImpl(
 
     if (!profile) throw new Error(`Profile ${profileId} not found`);
 
+    const counters: SyncCounters = { written: 0, skipped: 0, superseded: 0, sourceFailures: 0 };
+    const recordEvent = recordSyncEvent;
+    const readOptionalCredential = (source: "Grimmory" | "Audiobookshelf", read: () => string): string => {
+      try {
+        return read();
+      } catch (err) {
+        if (!(err instanceof CredentialStorageError)) throw err;
+        counters.sourceFailures++;
+        const direction = source.toLowerCase();
+        logger.warn(`${source} unavailable; preserving existing data for this sync run`, { profileId, runId, error: err.message });
+        recordEvent(db, runId, profileId, source, "credential_failure", direction, "source_unavailable", {
+          source: direction, message: err.message
+        });
+        return "";
+      }
+    };
+
     const baseUrl = (profile["grimmory_base_url"] as string | null) || getSetting("grimmory.baseUrl", "");
     const username = profile["username"] as string | null;
-    const password = (profile["password"] as string | null) ?? "";
-    const hardcoverToken = (profile["hardcover_token"] as string | null) ?? "";
+    const storedPassword = (profile["password"] as string | null) ?? "";
+    const hasGrimmoryCredentials = Boolean(baseUrl && username && storedPassword);
+    const password = hasGrimmoryCredentials
+      ? readOptionalCredential("Grimmory", () => decryptCredential(db, "grimmory.password", profileId, storedPassword))
+      : "";
+    const hardcoverToken = decryptCredential(db, "hardcover.apiToken", profileId, (profile["hardcover_token"] as string | null) ?? "");
     const conflictStrategy = (profile["conflict_strategy"] as ConflictStrategy | null)
       ?? (getSetting("sync.conflictStrategy", "latest_wins") as ConflictStrategy);
     const writeTagEnabled = !!(profile["sync_write_tag_enabled"] as number | null);
     const ownedImportEnabled = !!(profile["hardcover_owned_import_enabled"] as number | null);
     const writeTagName = sourceTagName(username, profile["display_name"] as string | null);
 
-    const hasGrimmory = !!(baseUrl && username && password);
+    const hasGrimmory = Boolean(password);
     const hasGrimmoryConnection = profile["grimmory_connection_id"] !== null;
     const hasHardcover = !!hardcoverToken;
 
     const absBaseUrl = getSetting("audiobookshelf.baseUrl", "");
-    const absApiKey = (profile["abs_api_key"] as string | null) ?? "";
+    const absApiKey = absBaseUrl
+      ? readOptionalCredential("Audiobookshelf", () => decryptCredential(db, "audiobookshelf.apiKey", profileId, (profile["abs_api_key"] as string | null) ?? ""))
+      : "";
     const hasAbs = !!(absBaseUrl && absApiKey);
 
-    const counters: SyncCounters = { written: 0, skipped: 0, superseded: 0, sourceFailures: 0 };
-    const recordEvent = recordSyncEvent;
     const { hcBooks, hcEditions, hcLists, hardcoverSnapshotStatus, grimmoryBooks, grimmoryAvailable, grimmorySnapshotStatus, grimmoryToken, absOwnedBookIds, sharedHardcoverOwnership, grimmoryProgressById } = await fetchSourceSnapshots({
       db, profileId, runId, profile, adapters, counters, recordEvent,
       hasHardcover, hardcoverToken, baseUrl, username, password, hasGrimmory
@@ -235,7 +257,7 @@ export async function runSyncImpl(
 
     await syncHardcoverState({
       db, profileId, runId, dryRun, adapters, counters, hcBooks, hcEditions,
-      grimmoryBooks, grimmoryAvailable, hasGrimmory, baseUrl, grimmoryToken,
+      grimmoryBooks, grimmoryAvailable, hasGrimmoryCredentials, baseUrl, grimmoryToken,
       hardcoverToken, profile, recordEvent, getUserState, localGrimmoryBookForBookId,
       cacheSourceCover, cacheGrimmoryCover, computeSyncDecision, cleanupDuplicateBlankHardcoverReads,
       hasMeaningfulHcChange, hasMeaningfulGrChange, sameNumber, grimmoryToHardcoverRating,
@@ -258,7 +280,9 @@ export async function runSyncImpl(
       pruneGrimmorySourcesMissingFromFetch, grimmorySnapshotStatus
     });
 
-    const grimmoryShelvesCleared = await syncGoodreadsEnrichment({ db, profileId, runId, profile, adapters, counters, dryRun, grimmoryAvailable, hasGrimmory, baseUrl, grimmoryToken, recordEvent,
+    const grimmoryShelvesCleared = await syncGoodreadsEnrichment({
+      db, profileId, runId, profile, adapters, counters, dryRun, grimmoryAvailable,
+      hasGrimmory: hasGrimmoryCredentials, baseUrl, grimmoryToken, recordEvent,
       pruneGoodreadsUserStatesMissingFromFetch, getUserState, hardcoverToGrimmoryRating, writeTagEnabled, taggedSourceGrimmoryIds, taggedSourceTitles,
       goodreadsSourceGrimmoryIds, hasMeaningfulGoodreadsChange, upsertBookSource, sqliteNow, cacheSourceCover,
       shouldGoodreadsOverwriteGrimmory, sameNumber, syncGoodreadsShelvesToGrimmory });

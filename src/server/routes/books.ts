@@ -1,3 +1,4 @@
+import { decryptCredential } from "../security/credentials.js";
 import { Router } from "express";
 import { getDb, getSetting } from "../db/index.js";
 import type {
@@ -1120,7 +1121,7 @@ router.post("/:bookId/duplicates/:duplicateId/merge", async (req, res) => {
       try {
         const connection = db.prepare("SELECT base_url, username, password FROM grimmory_connections WHERE profile_id = ?").get(plan.profileId) as { base_url: string; username: string; password: string } | undefined;
         const baseUrl = connection?.base_url?.trim() || getSetting("grimmory.baseUrl", "");
-        const password = connection?.password;
+        const password = decryptCredential(db, "grimmory.password", plan.profileId, connection?.password ?? "");
         if (!baseUrl || !connection?.username || !password) throw new Error("Grimmory connection is not configured");
         const token = await getGrimmoryToken(baseUrl, connection.username, password);
         if (!token) throw new Error("Could not authenticate with Grimmory");
@@ -1275,7 +1276,7 @@ router.post("/:bookId/relationships/:profileId/write-grimmory-id", async (req, r
 
   const baseUrl = gc?.base_url?.trim() || getSetting("grimmory.baseUrl", "");
   const username = gc?.username;
-  const password = gc?.password;
+  const password = decryptCredential(db, "grimmory.password", profileId, gc?.password ?? "");
   if (!baseUrl || !username || !password) {
     res.status(400).json({ error: "Grimmory connection is not configured" });
     return;

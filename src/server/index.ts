@@ -1,8 +1,9 @@
-import express from "express";
+import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
+import { CredentialStorageError } from "./security/credentials.js";
 import { registerAuthRoutes, requireAuth, sessionMiddleware } from "./auth.js";
 import { getDb, getSetting } from "./db/index.js";
 import { logger } from "./logger.js";
@@ -96,6 +97,16 @@ app.use("/api/books", requireAuth, booksRouter);
 app.use("/api/dashboard", requireAuth, dashboardRouter);
 app.use("/api/history", requireAuth, historyRouter);
 app.use("/api/sync", requireAuth, syncRouter);
+
+const handleCredentialStorageError: ErrorRequestHandler = (err, _req, res, next) => {
+  if (!(err instanceof CredentialStorageError) || res.headersSent) {
+    next(err);
+    return;
+  }
+  logger.warn(err.message);
+  res.status(500).json({ error: err.message });
+};
+app.use("/api", handleCredentialStorageError);
 
 // Health check
 app.get("/api/health", (_req, res) => { res.json({ ok: true }); });

@@ -178,14 +178,23 @@ migration:
 ## Auth And Setup
 
 ShelfBridge protects the web UI, REST API, and cached image route with a local
-admin password. Password hashes are derived with `scrypt` and sessions are stored
-server-side in `auth_sessions`; the browser receives a signed, HTTP-only,
+admin password. Password hashes are derived with salted scrypt. Session IDs are
+hashed in `auth_sessions` and the browser receives a signed, HTTP-only,
 SameSite cookie.
 
-Third-party credentials — Grimmory passwords and refresh tokens, Hardcover API
-tokens, Audiobookshelf per-user API keys, and Chaptarr's global API key — are
-stored as plaintext in the local application database. They are never returned
-by the API and the logging formatter redacts credential-shaped metadata.
+ShelfBridge encrypts stored Grimmory passwords and legacy refresh-token values,
+Hardcover tokens, Audiobookshelf per-user API keys, and the global Chaptarr API key
+using AES-256-GCM. Each write uses a fresh nonce. Authentication binds the
+ciphertext to its field and profile or global setting. Grimmory access tokens
+are used in memory. The API returns connection metadata, and the logging
+formatter redacts credential-shaped metadata.
+
+The integration key is generated once and stored in the same SQLite database.
+This prevents plaintext from appearing in routine inspection of credential
+columns and keeps a consistent database backup self-contained. A full database
+copy contains both the key and encrypted credentials and must be protected as
+sensitive data. The cookie signing key is separate from the integration key.
+See [credential backup and restore](deployment.md#credential-backup-and-restore).
 
 Configured integration URLs must use HTTP or HTTPS and cannot contain embedded
 credentials. Outbound integration requests disable automatic redirects, so an

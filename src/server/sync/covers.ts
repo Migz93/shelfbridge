@@ -1,3 +1,4 @@
+import { decryptCredential } from "../security/credentials.js";
 import { getDb, getSetting } from "../db/index.js";
 import fs from "node:fs";
 import { logger } from "../logger.js";
@@ -196,7 +197,7 @@ export async function refreshStaleGrimmoryCovers(): Promise<void> {
       `).get(profileId) as { base_url: string | null; username: string; password: string } | undefined;
       const baseUrl = conn?.base_url || getSetting("grimmory.baseUrl", "");
       if (!conn || !baseUrl) { logger.warn("ImageCache: no Grimmory connection available for cover refresh", { profileId }); continue; }
-      const password = conn.password;
+      const password = decryptCredential(db, "grimmory.password", profileId, conn.password);
       if (!password) { logger.warn("ImageCache: no Grimmory password available for cover refresh", { profileId }); continue; }
       const token = await getGrimmoryToken(baseUrl, conn.username, password);
       if (!token) { logger.warn("ImageCache: Grimmory login failed, skipping cover refresh", { profileId }); continue; }

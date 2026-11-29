@@ -46,7 +46,7 @@ export interface HardcoverStateContext {
   hcEditions: Map<number, HardcoverEdition>;
   grimmoryBooks: GrimmoryBook[];
   grimmoryAvailable: boolean;
-  hasGrimmory: boolean;
+  hasGrimmoryCredentials: boolean;
   baseUrl: string;
   grimmoryToken: string | null;
   hardcoverToken: string;
@@ -89,7 +89,7 @@ export interface HardcoverStateContext {
 
 export async function syncHardcoverState(context: HardcoverStateContext): Promise<void> {
   const { db, profileId, runId, dryRun, adapters, counters, hcBooks,
-    grimmoryBooks, grimmoryAvailable, hasGrimmory, baseUrl, grimmoryToken,
+    grimmoryBooks, grimmoryAvailable, hasGrimmoryCredentials, baseUrl, grimmoryToken,
     hardcoverToken, profile, recordEvent, getUserState, localGrimmoryBookForBookId,
     computeSyncDecision, cleanupDuplicateBlankHardcoverReads,
     hasMeaningfulHcChange, sameNumber, grimmoryToHardcoverRating,
@@ -141,12 +141,10 @@ function upsertLocalOnlyHardcoverState(
   // than flipping an existing (possibly correctly-blank) row to UNREAD, and
   // don't create a brand-new row either — a first-ever write during an
   // outage would otherwise permanently mark it UNREAD based on the outage
-  // alone, an artefact this profile may never actually revisit. Guarded by
-  // hasGrimmory, not just grimmoryAvailable — a profile with no Grimmory
-  // connection at all also has grimmoryAvailable === false, but that's not
-  // an outage, so it must not block state creation. Mirrors the same outage
-  // guard on the 'shared' row itself in hardcover-sources.ts.
-  if (hasGrimmory && !grimmoryAvailable) return;
+  // alone, an artefact this profile may never actually revisit. Treat an
+  // unreadable stored password as an outage for this guard. Profiles without
+  // complete Grimmory configuration can still create Hardcover-only state.
+  if (hasGrimmoryCredentials && !grimmoryAvailable) return;
   const meaningfulChange = hasMeaningfulHcChange(prevState, {
     hardcoverStatusId: hasOwnActivity ? null : 1,
     hardcoverRating: null,
@@ -296,7 +294,7 @@ for (const hcBook of hcBooks) {
   const hcProgress = hardcoverProgressPercent(hcBook, audiobookRuntimeSeconds, readSelectionEditionId);
   const hcPages = hardcoverPages(hcBook, hcRead);
 
-  if (!prevHcState && hasGrimmory && !grimmoryAvailable) {
+  if (!prevHcState && hasGrimmoryCredentials && !grimmoryAvailable) {
     recordEvent(db, runId, profileId, title, "skipped_no_change", null, "grimmory_unavailable_no_local_insert", {
       source: "grimmory", hardcoverBookId: hcBook.book.id
     });
@@ -423,7 +421,7 @@ for (const hcBook of hcBooks) {
   } else if (syncHealth === "missing") {
     recordEvent(db, runId, profileId, title, "missing_match", null, "no_grimmory_match", {});
     counters.skipped++;
-  } else if (!grimmoryAvailable && hasGrimmory) {
+  } else if (!grimmoryAvailable && hasGrimmoryCredentials) {
     recordEvent(db, runId, profileId, title, "skipped_no_change", null, "grimmory_unavailable_preserved", { source: "grimmory" });
     counters.skipped++;
   } else {

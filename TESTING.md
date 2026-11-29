@@ -207,6 +207,7 @@ so all tests start already authenticated.
 | Backup directory permissions | `backupBeforeMigrating` locks `<data dir>/backups/` down to owner-only (`0o700`) even when the directory already existed with looser permissions from before this hardening shipped — `mkdirSync`'s `mode` alone is a no-op on an existing directory, so this is only correct if it's backed by an explicit `chmodSync` |
 | Downgrade guard | `getPendingMigrations`/`runMigrations` reject a database whose `user_version` is newer than this build's `LATEST_MIGRATION_VERSION`, instead of silently seeing nothing pending and booting into an unknown schema |
 | Schema equivalence | The flattened baseline (migration 1, a fresh install) and a full legacy `v3`→`v14` chain plus handover produce the same set of tables, columns (including primary-key ordinal), indexes (including implicit ones from inline `UNIQUE`/PK constraints, compared by shape rather than their creation-order-dependent name), foreign keys, and views/triggers — order-independent, so this catches the baseline silently drifting from what the legacy chain actually produces |
+| Credential migration | Rolls back a failed conversion, verifies the database-only restore with all credential types, checks isolation and tamper detection, and rejects missing keys and backups from the separate-key format |
 | Duplicate-key normalization migration | Migration 7 rebuilds existing persisted duplicate keys with NFC-normalized text, so decomposed and composed Unicode titles continue to match |
 
 ### `tests/server/book-identity.test.ts` — Identity reconciliation
@@ -412,6 +413,8 @@ Runs `runSyncImpl` end-to-end against a real (isolated) SQLite database with fak
 | Test | What it checks |
 |---|---|
 | No connections configured | Completes successfully, writes nothing, never calls an adapter |
+| Unused unreadable credentials | A saved credential for Audiobookshelf, Grimmory or Chaptarr with no URL does not stop a configured Hardcover sync |
+| Unreadable configured credentials | An unreadable Grimmory, Audiobookshelf or Chaptarr credential preserves existing source data and allows independent integrations to continue |
 | Hardcover fetch failure | Skips book and library-data writes, records a `source_unavailable` sync event, and marks the run `error` |
 | Hardcover-only sync | Writes `book_sources` + `user_book_states`; re-running with the same fetched data is idempotent (no duplicate rows or modification-time bump) |
 | Dry run | Computes and caches the resolved decision locally but never calls the Grimmory write adapter |
@@ -434,7 +437,7 @@ Runs `runSyncImpl` end-to-end against a real (isolated) SQLite database with fak
 | A `'shared'` row survives incomplete Grimmory credentials | A user clearing or partially editing saved Grimmory credentials likewise leaves no trustworthy snapshot; an existing `'shared'` row is preserved rather than treating the incomplete configuration as evidence that its sibling was removed. |
 | A `'shared'` row is cleaned up after Grimmory removal | Deleting the Grimmory connection record is an explicit removal signal, so a later sync can safely prune a previously justified `'shared'` row instead of preserving it indefinitely. |
 | A Grimmory outage defers Owned-list handling only when a `'shared'` row is being preserved | With a preserved `'shared'` row in play, a Grimmory outage that also surfaces a would-be-justified Owned-list entry must not create a competing `'owned'` row alongside it (primary + shared + owned all at once) — Owned-list handling is deferred for that book until Grimmory data is trustworthy again. A profile with no Grimmory connection at all is unaffected, since it never has a `'shared'` row to defer around. |
-| A Grimmory outage does not flip an already-deferred local-only state back to UNREAD | `upsertLocalOnlyHardcoverState`'s `hasOwnActivity` is forced `false` for the whole run whenever Grimmory is unreachable, which is indistinguishable from "genuinely no activity" — without a direct `grimmoryAvailable` check, a finished sibling correctly showing `status = null` (deferring to its own real Grimmory activity) would get flipped to `UNREAD` on every transient outage. An existing state is now left untouched during an outage instead. |
+| A Grimmory outage does not flip an already-deferred local-only state back to UNREAD | `upsertLocalOnlyHardcoverState`'s `hasOwnActivity` is forced `false` for the whole run whenever Grimmory is unreachable, which is indistinguishable from "genuinely no activity" — without a direct `grimmoryAvailable` check, a finished sibling correctly showing `status = null` (deferring to its own real Grimmory activity) would get flipped to `UNREAD` on every transient outage. The existing state stays intact during an outage or when the saved password cannot be decrypted. The credential failure also defers new Goodreads-only records. |
 
 Adapters not relevant to a given test are left unimplemented via `createFakeAdapters` (`test-helpers.ts`), which makes any unexpected call throw immediately instead of failing confusingly deep inside `runSyncImpl`.
 
@@ -492,6 +495,14 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 | Scoped duplicate lookup | `GET /api/books/:id` scopes `fetchRows` to the requested book and its duplicate candidates, not the whole catalog. |
 | Merge validation | The merge endpoint rejects a pair that isn't a live probable-duplicate match. |
 | Scoped delete cleanup | `DELETE /api/books/:id` cleans up only the deleted book's own `image_cache` rows (via `cleanupImageCacheForSourceIds`), leaving unrelated orphaned rows for the daily full reconcile rather than scanning the whole cache table on the request's hot path. |
+
+### `tests/server/profile-connections.test.ts` — Profile connection tests
+
+Checks the Grimmory connection-test response contract against successful and
+malformed upstream login responses. Exercises saving, replacing, omitting and
+clearing credentials, plus connection tests and Hardcover lists with fake
+integration responses. Verifies that editors remain available to replace
+unreadable Hardcover and Chaptarr credentials.
 
 ### `tests/server/profiles-hardcover-disable.test.ts` — Hardcover connection disable
 
