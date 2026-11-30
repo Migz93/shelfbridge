@@ -800,8 +800,7 @@ usable recovery path is established. Restoring data requires owner approval.
   runtime overrides.
 
 Before stopping live, verify the record and its secure sources can recreate
-the service and the recorded prior image ID resolves locally. Keep that image
-available until replacement passes verification.
+the service and the recorded prior image ID resolves locally. Verify a usable recovery image source before stopping live. Use a verified immutable registry reference or rebuild path. If the prior image is available only locally, protect its exact ID with a recorded temporary container. Create it without live mounts and leave it stopped. After replacement passes verification and an alternative recovery path is confirmed, remove that container and its disposable storage before cleaning up the image. Get the owner's direction if the temporary container is protecting the only usable recovery image.
 
 Record the expected deployment labels from the live container and any owner-approved changes. Follow the local runbook for host backup integration.
 
