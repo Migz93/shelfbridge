@@ -274,8 +274,9 @@ export async function fetchGoodreadsBooksWithSession(session: string, userId: st
   if (library.books.every((book) => book.shelf !== ALL_SHELVES)) return library.books;
 
   // When viewing another account the All view can show the viewer's shelves
-  // instead of the tracked member's. Use the owner's exclusive shelf pages
-  // to recover their read state, keeping All authoritative for membership.
+  // instead of the tracked member's. Goodreads links exclusive shelves
+  // (including custom ones) with shelf= and overlapping tags with tag=.
+  // Keep All authoritative for membership and recover state from the shelves.
   const books = new Map(library.books.map((book) => [book.goodreadsId, book]));
   const classified = new Set<string>();
   for (const shelf of library.shelves.values()) {

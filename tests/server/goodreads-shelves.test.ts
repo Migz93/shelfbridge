@@ -100,10 +100,25 @@ test("a sign-in redirect is actionable and is never followed with the cookie", a
 });
 
 test("the All view uses its result count and recovers the tracked member’s exclusive shelves", async (t) => {
-  t.mock.method(globalThis, "fetch", async (url: URL) => new Response(
-    url.searchParams.get("shelf") === "#ALL#" ? shelfPage("#ALL#", [3], 1, { allBadgeCount: 9 }) : shelfPage("read", [3], 1)
-  ));
+  const all = shelfPage("#ALL#", [3, 4], 2, { allBadgeCount: 9 })
+    .replace("Read (2)", "Read (1)")
+    .replace("</div>\n    <table>", `
+      <a href="/review/list/42?tag=want-on-kindle">Want on Kindle (2)</a>
+      <a href="/review/list/42?shelf=abandoned">Abandoned (1)</a>
+    </div>
+    <table>`);
+  const requests = t.mock.method(globalThis, "fetch", async (url: URL) => {
+    assert.equal(url.searchParams.has("tag"), false, "an overlapping tag must not be fetched for read state");
+    switch (url.searchParams.get("shelf")) {
+      case "#ALL#": return new Response(all);
+      case "read": return new Response(shelfPage("read", [3], 1));
+      case "abandoned": return new Response(shelfPage("abandoned", [4], 1));
+      default: throw new Error("Unexpected Goodreads shelf request");
+    }
+  });
   const books = await fetchGoodreadsBooksWithSession("session=fixture", "42");
-  assert.equal(books.length, 1);
-  assert.equal(books[0]!.shelf, "read");
+  assert.equal(requests.mock.callCount(), 3);
+  assert.deepEqual(books.map(({ goodreadsId, shelf }) => [goodreadsId, shelf]), [
+    ["3", "read"], ["4", "abandoned"]
+  ]);
 });
