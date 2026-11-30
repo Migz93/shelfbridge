@@ -14,6 +14,7 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
   const [saving, setSaving] = useState(false);
   const [opening, setOpening] = useState(false);
   const modal = useModalA11y(true, onClose);
+  const browserKeyboard = useRef<HTMLInputElement>(null);
   const active = useRef<string | undefined>(undefined);
   const queued = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -106,7 +107,7 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
 
   function click(event: MouseEvent<HTMLImageElement>) {
     const bounds = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.parentElement?.focus();
+    browserKeyboard.current?.focus({ preventScroll: true });
     send({
       kind: "click",
       x: (event.clientX - bounds.left) / bounds.width,
@@ -114,7 +115,7 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
     });
   }
 
-  function type(event: KeyboardEvent<HTMLDivElement>) {
+  function type(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -129,10 +130,13 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
       event.preventDefault();
       event.stopPropagation();
       send({ kind: "key", key: key as typeof GOODREADS_SIGN_IN_KEYS[number] });
-    } else if ([...event.key].length === 1) {
-      event.preventDefault();
-      send({ kind: "text", text: event.key });
     }
+  }
+
+  function sendTypedText(input: HTMLInputElement) {
+    const text = input.value.slice(0, 1024);
+    input.value = "";
+    if (text) send({ kind: "text", text });
   }
 
   return (
@@ -146,29 +150,35 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
       >
         <h2 id="goodreads-sign-in-title" className="text-lg font-semibold">Connect Goodreads</h2>
         <p className="text-sm text-on-surface-variant">
-          Sign in on the Goodreads page, then select Save connection. ShelfBridge keeps the resulting session for sync.
+          Click a field on the Goodreads page to type or paste. When signed in, select Save connection.
         </p>
         {image && (
           <>
-            <div
-              tabIndex={0}
-              role="application"
-              aria-label="Goodreads browser. Click to focus, then type or paste. Press Escape to return to ShelfBridge controls."
-              onKeyDown={type}
-              onPaste={(event) => {
-                event.preventDefault();
-                const text = event.clipboardData.getData("text").slice(0, 1024);
-                if (text) send({ kind: "text", text });
-              }}
-              className="max-h-[64vh] overflow-auto rounded-md bg-background-container-low focus:outline-primary"
-            >
+            <div className="relative rounded-md bg-background-container-low focus-within:ring-2 focus-within:ring-primary">
+              <input
+                ref={browserKeyboard}
+                type="password"
+                aria-label="Goodreads browser keyboard. Press Escape to return to ShelfBridge controls."
+                autoComplete="off"
+                onKeyDown={type}
+                onChange={(event) => {
+                  if (!(event.nativeEvent as InputEvent).isComposing) sendTypedText(event.currentTarget);
+                }}
+                onCompositionEnd={(event) => sendTypedText(event.currentTarget)}
+                onPaste={(event) => {
+                  event.preventDefault();
+                  const text = event.clipboardData.getData("text").slice(0, 1024);
+                  if (text) send({ kind: "text", text });
+                }}
+                className="sr-only"
+              />
               <img
                 src={`data:image/jpeg;base64,${image}`}
                 width={900}
                 height={700}
                 onClick={click}
                 draggable={false}
-                className="block w-full"
+                className="mx-auto block h-auto max-h-[max(8rem,calc(100dvh-15rem))] w-auto max-w-full rounded-md"
                 alt="Goodreads sign-in page"
               />
             </div>
@@ -177,20 +187,6 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
               <button type="button" onClick={() => send({ kind: "wheel", delta: -460 })} className="text-sm underline">Scroll page up</button>
               <button type="button" onClick={() => send({ kind: "wheel", delta: 460 })} className="text-sm underline">Scroll page down</button>
             </div>
-            <label className="block text-sm">
-              Send text to the selected field
-              <input
-                type="password"
-                value=""
-                autoComplete="off"
-                aria-label="Type or paste into the selected Goodreads field"
-                onChange={(event) => {
-                  const text = event.currentTarget.value.slice(0, 1024);
-                  if (text) send({ kind: "text", text });
-                }}
-                className="ml-3 rounded-md border border-outline-variant/20 bg-background-container-low px-2 py-1"
-              />
-            </label>
           </>
         )}
         {(error || screenError) && <p role="alert" className="text-sm text-error">{error || screenError}</p>}
