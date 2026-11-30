@@ -1,7 +1,7 @@
 # Base image pinned by digest so a rebuild can't silently pull a different
 # toolchain under the same tag. Bump deliberately: resolve the new digest with
 # `docker buildx imagetools inspect node:22-trixie-slim` and replace all four.
-FROM node:22-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS deps
+FROM node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
 # better-sqlite3 has no install/postinstall script of its own, so npm falls
@@ -14,13 +14,13 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 RUN npm ci
 
-FROM node:22-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS build
+FROM node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
-FROM node:22-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS production-deps
+FROM node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS production-deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN apt-get update \
@@ -28,7 +28,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 RUN npm ci --omit=dev
 
-FROM node:22-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS runtime
+FROM node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=9303
