@@ -17,10 +17,13 @@ function matchesAddress(list: BlockList, address: string | undefined): boolean {
 export function isGoodreadsTransportSecure(req: Request): boolean {
   if (req.socket instanceof TLSSocket && req.socket.encrypted) return true;
   const peer = req.socket.remoteAddress;
-  if (matchesAddress(loopback, req.app.get("listener address")) && matchesAddress(loopback, peer)) return true;
-
   const proxy = req.app.get("goodreads trusted proxy") as BlockList | undefined;
-  return Boolean(proxy && matchesAddress(proxy, peer) && req.secure && req.get("X-Forwarded-Proto") === "https");
+  if (proxy && matchesAddress(proxy, peer)) return req.secure && req.get("X-Forwarded-Proto") === "https";
+
+  // A same-host proxy also connects over loopback. Forwarded requests still
+  // require the configured proxy and HTTPS instead of using the local exception.
+  return matchesAddress(loopback, req.app.get("listener address")) && matchesAddress(loopback, peer)
+    && ["X-Forwarded-Proto", "X-Forwarded-For", "Forwarded"].every((header) => req.get(header) === undefined);
 }
 
 export function goodreadsTrustedProxy(address: string | undefined): BlockList | undefined {

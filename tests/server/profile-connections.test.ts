@@ -281,23 +281,26 @@ test("unreadable Hardcover and Chaptarr credentials can be replaced through thei
 test("Goodreads credentials require secure transport and each save or clear changes their revision", async () => {
   let app: ReturnType<typeof express>;
   await withServer(async (baseUrl) => {
-    const patchCookie = (sessionCookie: string, forwarded = false) => fetch(baseUrl + "/api/settings", {
+    const patchCookie = (sessionCookie: string, forwarded?: "http" | "https") => fetch(baseUrl + "/api/settings", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", ...(forwarded ? { "X-Forwarded-Proto": "https" } : {}) },
+      headers: { "Content-Type": "application/json", ...(forwarded ? { "X-Forwarded-Proto": forwarded } : {}) },
       body: JSON.stringify({ goodreads: { sessionCookie } })
     });
 
     assert.equal((await patchCookie("")).status, 200);
     const clearedBefore = readGoodreadsSessionRevision(db);
     assert.equal((await patchCookie("session=plaintext")).status, 403);
-    assert.equal((await patchCookie("session=untrusted-forwarded", true)).status, 403);
+    assert.equal((await patchCookie("session=untrusted-forwarded", "https")).status, 403);
     assert.equal(readGoodreadsSessionRevision(db), clearedBefore);
 
+    app.set("listener address", "127.0.0.1");
+    assert.equal((await patchCookie("session=untrusted-forwarded", "http")).status, 403);
     app.set("goodreads trusted proxy", goodreadsTrustedProxy("127.0.0.1"));
-    assert.equal((await patchCookie("session=secure", true)).status, 200);
+    assert.equal((await patchCookie("session=trusted-plaintext", "http")).status, 403);
+    assert.equal((await patchCookie("session=secure", "https")).status, 200);
     const saved = readGoodreadsSessionRevision(db);
     assert.notEqual(saved, clearedBefore);
-    assert.equal((await patchCookie("Cookie:", true)).status, 400);
+    assert.equal((await patchCookie("Cookie:", "https")).status, 400);
     assert.equal(readGoodreadsSessionRevision(db), saved);
 
     assert.equal((await patchCookie("")).status, 200);
