@@ -10,6 +10,8 @@ const dataDir = mkdtempSync(path.join(os.tmpdir(), "shelfbridge-profile-routes-"
 process.env["DATA_DIR"] = dataDir;
 
 const { getDb } = await import("../../src/server/db/index.js");
+const { readGoodreadsSessionRevision } = await import("../../src/server/security/credentials.js");
+const { goodreadsTrustedProxy } = await import("../../src/server/security/goodreads-transport.js");
 const { logger } = await import("../../src/server/logger.js");
 const profilesRouter = (await import("../../src/server/routes/profiles.js")).default;
 const settingsRouter = (await import("../../src/server/routes/settings.js")).default;
@@ -31,6 +33,7 @@ async function withServer(
   configure?: (app: ReturnType<typeof express>) => void
 ): Promise<void> {
   const app = express();
+  app.set("listener address", "127.0.0.1");
   app.use(express.json());
   app.use("/api/profiles", profilesRouter);
   app.use("/api/settings", settingsRouter);
@@ -193,7 +196,7 @@ test("saved integration credentials stay encrypted and work through connection r
   });
 });
 
-test("a Goodreads test from an old session cannot replace the reset connection status", async (t) => {
+test("a Goodreads test from an old session cannot replace the reset connection status", { timeout: 10_000 }, async (t) => {
   const profileId = seedProfile(db, "Credential change during Goodreads test");
   db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled) VALUES (?, '42', 1)").run(profileId);
   const originalFetch = globalThis.fetch;
@@ -222,7 +225,10 @@ test("a Goodreads test from an old session cannot replace the reset connection s
     assert.equal((await changeSession("session=original")).status, 200);
     const pending = testConnection();
     try {
-      await requestStarted;
+      await Promise.race([
+        requestStarted,
+        pending.then((response) => { throw new Error(`Goodreads test returned HTTP ${response.status} before requesting Goodreads.`); })
+      ]);
       assert.equal((await changeSession("session=replacement")).status, 200);
     } finally { releaseRequest(); }
     const stale = await (await pending).json();
@@ -269,5 +275,39 @@ test("unreadable Hardcover and Chaptarr credentials can be replaced through thei
     assert.equal(replaced.usesLegacyToken, false);
     const settings = await request("/api/settings", { chaptarr: { apiKey: "replacement-credential" } });
     assert.equal(settings.chaptarr.apiKeyConfigured, true);
+  });
+});
+
+test("Goodreads credentials require secure transport and each save or clear changes their revision", async () => {
+  let app: ReturnType<typeof express>;
+  await withServer(async (baseUrl) => {
+    const patchCookie = (sessionCookie: string, forwarded = false) => fetch(baseUrl + "/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...(forwarded ? { "X-Forwarded-Proto": "https" } : {}) },
+      body: JSON.stringify({ goodreads: { sessionCookie } })
+    });
+
+    assert.equal((await patchCookie("")).status, 200);
+    const clearedBefore = readGoodreadsSessionRevision(db);
+    assert.equal((await patchCookie("session=plaintext")).status, 403);
+    assert.equal((await patchCookie("session=untrusted-forwarded", true)).status, 403);
+    assert.equal(readGoodreadsSessionRevision(db), clearedBefore);
+
+    app.set("goodreads trusted proxy", goodreadsTrustedProxy("127.0.0.1"));
+    assert.equal((await patchCookie("session=secure", true)).status, 200);
+    const saved = readGoodreadsSessionRevision(db);
+    assert.notEqual(saved, clearedBefore);
+    assert.equal((await patchCookie("Cookie:", true)).status, 400);
+    assert.equal(readGoodreadsSessionRevision(db), saved);
+
+    assert.equal((await patchCookie("")).status, 200);
+    const clearedAfter = readGoodreadsSessionRevision(db);
+    assert.notEqual(clearedAfter, clearedBefore);
+    assert.notEqual(clearedAfter, saved);
+  }, (configuredApp) => {
+    app = configuredApp;
+    app.set("listener address", undefined);
+    app.set("trust proxy", 1);
+    app.set("goodreads trusted proxy", goodreadsTrustedProxy("192.0.2.8"));
   });
 });

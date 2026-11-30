@@ -5,7 +5,7 @@ import { enqueueImageCacheTask } from "../image-cache.js";
 import { GOODREADS_TO_GRIMMORY } from "./matcher.js";
 import { normalizeTitle, normalizeSeriesNumber } from "./normalization.js";
 import type { getDb } from "../db/index.js";
-import { GOODREADS_SESSION_COOKIE } from "../security/credentials.js";
+import { readGoodreadsSessionRevision } from "../security/credentials.js";
 import type { SyncAdapters } from "./adapters.js";
 import type { getUserState, upsertBookSource } from "./repository.js";
 import type { cacheSourceCover } from "./covers.js";
@@ -67,15 +67,14 @@ const syncGoodreadsStatus = !!(profile["sync_goodreads_status_enabled"] as numbe
 if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
   const goodreadsShelves = goodreadsSyncShelfName ? [goodreadsSyncShelfName] : undefined;
   logger.info("Fetching Goodreads library", { profileId, goodreadsUserId, shelfFilter: goodreadsSyncShelfName });
-  const readSessionVersion = db.prepare("SELECT value FROM app_settings WHERE key = ?").pluck();
-  const sessionVersion = readSessionVersion.get(GOODREADS_SESSION_COOKIE);
+  const sessionVersion = readGoodreadsSessionRevision(db);
   const readConnection = db.prepare("SELECT goodreads_user_id, sync_shelf_name, enabled FROM goodreads_connections WHERE profile_id = ?");
   function configurationUnchanged(): boolean {
     const current = readConnection.get(profileId) as { goodreads_user_id: string; sync_shelf_name: string | null; enabled: number } | undefined;
     return current?.enabled === 1
       && current.goodreads_user_id === goodreadsUserId
       && (current.sync_shelf_name?.trim() || null) === goodreadsSyncShelfName
-      && readSessionVersion.get(GOODREADS_SESSION_COOKIE) === sessionVersion;
+      && readGoodreadsSessionRevision(db) === sessionVersion;
   }
   try {
     const goodreadsBooks = await adapters.fetchAllGoodreadsBooks(goodreadsUserId, goodreadsShelves);

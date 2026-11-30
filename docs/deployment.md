@@ -103,6 +103,34 @@ enable **Settings → General → Network → Trust Proxy** and restart the cont
 This makes Express trust one proxy hop so rate limiting uses the real client IP
 from `X-Forwarded-For` headers without accepting arbitrary proxy chains.
 
+## Goodreads sign-in
+
+Browser sign-in needs Chromium's namespace sandbox. For Docker, use the
+[Playwright seccomp profile](https://playwright.dev/docs/docker#crawling-and-scraping)
+for browsers running as a non-root user. Download its
+[`seccomp_profile.json`](https://raw.githubusercontent.com/microsoft/playwright/v1.65.1/utils/docker/seccomp_profile.json)
+on the Docker host and pass `--security-opt seccomp=/absolute/path/seccomp_profile.json`
+to Docker, or add the same `seccomp=/absolute/path/seccomp_profile.json` entry
+under `security_opt` in Compose. The host must support unprivileged user
+namespaces. If Chromium cannot start with its sandbox, browser sign-in is
+unavailable and **Manual session setup** remains available over secure transport.
+Regular Goodreads sync uses the saved session without Chromium.
+
+Goodreads sign-in and new manual session values require one of these
+connections:
+
+- **HTTPS through a reverse proxy.** Enable **Trust Proxy**, point
+  `SHELFBRIDGE_GOODREADS_TRUSTED_PROXY` at the immediate proxy's IP address as
+  seen by ShelfBridge, and have the proxy set `X-Forwarded-Proto` to `https`
+  for HTTPS requests. Give the proxy a stable address and restrict the backend
+  port to that proxy.
+- **Local HTTP.** Set `SHELFBRIDGE_BIND_ADDRESS` to `127.0.0.1` or `::1`
+  and connect locally. This binds the application itself to loopback. In Docker,
+  loopback refers to the container's own network namespace.
+
+An explicit session removal is available even when adding a credential requires
+a secure connection.
+
 ## Credential backup and restore
 
 Use a consistent SQLite snapshot, such as one produced by SQLite's backup API

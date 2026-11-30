@@ -139,3 +139,18 @@ test("saving a session requires authentication even when a tracked shelf is publ
   await verifyGoodreadsSessionAccess("session=signed-in", shelves);
   assert.equal(requests.mock.callCount(), 3);
 });
+
+test("verification stops reading tracked shelves when its signal is aborted", async (t) => {
+  const controller = new AbortController();
+  const requests = t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.ok(init.signal);
+    if (url === "https://www.goodreads.com") {
+      return new Response('{"authContextParams":{"signedIn":true}}');
+    }
+    controller.abort();
+    return new Response(shelfPage("read", [3], 1));
+  });
+  const shelves = [{ userId: "42", shelf: "read" }, { userId: "42", shelf: "to-read" }];
+  await assert.rejects(verifyGoodreadsSessionAccess("session=fixture", shelves, controller.signal), { name: "AbortError" });
+  assert.equal(requests.mock.callCount(), 2);
+});

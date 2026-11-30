@@ -21,7 +21,7 @@ import { createTestDatabase } from "./test-db.js";
 import { seedProfile } from "./test-helpers.js";
 
 test("Goodreads session values must fit in one Cookie header line", () => {
-  for (const value of ["a=b;\nc=d", "a=b;\rc=d", "a=b;\r\nc=d"]) {
+  for (const value of ["a=b;\nc=d", "a=b;\rc=d", "a=b;\r\nc=d", "Cookie:", " Cookie:  ", " "]) {
     assert.equal(settingsPatchSchema.safeParse({ goodreads: { sessionCookie: value } }).success, false);
   }
   assert.equal(settingsPatchSchema.parse({ goodreads: { sessionCookie: "Cookie: a=b; c=d" } }).goodreads?.sessionCookie, "a=b; c=d");

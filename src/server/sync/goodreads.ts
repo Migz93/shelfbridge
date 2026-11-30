@@ -192,8 +192,10 @@ export function parseGoodreadsShelfPage(html: string, userId: string, filter: Sh
   return { username, shelves, selected: { ...selected, count: total }, books };
 }
 
-async function fetchShelfPage(session: string, userId: string, filter: ShelfFilter, page: number): Promise<ShelfPage> {
-  const url = new URL(`/review/list/${userId}`, ORIGIN);
+async function fetchShelfPage(session: string, userId: string, filter: ShelfFilter, page: number, signal?: AbortSignal): Promise<ShelfPage> {
+  signal?.throwIfAborted();
+  const url = new URL(ORIGIN);
+  url.pathname = `/review/list/${userId}`;
   url.searchParams.set(filter.key, filter.name);
   url.searchParams.set("per_page", String(PAGE_SIZE));
   url.searchParams.set("page", String(page));
@@ -202,7 +204,7 @@ async function fetchShelfPage(session: string, userId: string, filter: ShelfFilt
     response = await fetch(url, {
       headers: { Cookie: session, "User-Agent": "ShelfBridge shelf sync" },
       redirect: "manual",
-      signal: AbortSignal.timeout(20_000)
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)
     });
   } catch {
     throw new Error("Could not reach Goodreads. Try again later.");
@@ -313,11 +315,14 @@ export async function testGoodreadsUser(userId: string): Promise<TestResult> {
 }
 
 
-export async function verifyGoodreadsSessionAccess(session: string, tracked: { userId: string; shelf: string | null }[]): Promise<void> {
+export async function verifyGoodreadsSessionAccess(
+  session: string, tracked: { userId: string; shelf: string | null }[], signal: AbortSignal = AbortSignal.timeout(45_000)
+): Promise<void> {
+  signal.throwIfAborted();
   const response = await fetch(ORIGIN, {
     headers: { Cookie: session, "User-Agent": "ShelfBridge shelf sync" },
     redirect: "manual",
-    signal: AbortSignal.timeout(20_000)
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)])
   });
   if (response.status !== 200) {
     await response.body?.cancel().catch(() => {});
@@ -332,10 +337,10 @@ export async function verifyGoodreadsSessionAccess(session: string, tracked: { u
     const id = shelfUserId(userId);
     const name = shelf?.trim() || ALL_SHELVES;
     try {
-      await fetchShelfPage(session, id, { key: "shelf", name }, 1);
+      await fetchShelfPage(session, id, { key: "shelf", name }, 1, signal);
     } catch (error) {
       if (!(error instanceof UnknownGoodreadsShelfError) || name === ALL_SHELVES || STATUS_SHELVES.has(name)) throw error;
-      await fetchShelfPage(session, id, { key: "tag", name }, 1);
+      await fetchShelfPage(session, id, { key: "tag", name }, 1, signal);
     }
   }
 }

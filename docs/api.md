@@ -178,13 +178,14 @@ are updated; others are untouched.
 > after changing this setting.
 
 A settings patch can set `goodreads.sessionCookie` to the signed-in Goodreads
-Cookie request header or an empty string to clear it. Settings responses
-return `goodreads.sessionConfigured` and keep the cookie private.
+Cookie request header or an empty string to clear it. A nonempty value requires
+secure transport. See [Goodreads sign-in deployment](deployment.md#goodreads-sign-in).
+Settings responses return `goodreads.sessionConfigured` and keep the cookie private.
 
 ### Goodreads browser sign-in
 
 All routes are relative to `/api/settings/goodreads/browser`. They require a
-ShelfBridge login and HTTPS or a loopback address. One browser can be open at a
+ShelfBridge login and secure transport. One sandboxed browser can be open at a
 time, belongs to the ShelfBridge session that started it, and expires after ten
 minutes. Responses are marked `no-store`.
 
@@ -193,7 +194,7 @@ minutes. Responses are marked `no-store`.
 | `POST /` | Opens Goodreads on a temporary local display and returns `201 { id }` once the sign-in controls are visible. |
 | `GET /:id/screen` | Returns a base64 JPEG in `image` and an optional `warning` when the current navigation failed. |
 | `POST /:id/input` | Sends a `back`, `click`, `wheel`, `text`, or `key` event identified by `kind`. Returns `204`. |
-| `POST /:id/finish` | Verifies the session against the tracked shelves, saves it encrypted, and closes the browser. Returns `204` on success, `422` if access cannot be verified, or `409` if settings changed. |
+| `POST /:id/finish` | Verifies the session against the tracked shelves, saves it encrypted, and closes the browser. Returns `204` on success, `422` if access cannot be verified, `409` if settings changed, or `504` if verification times out. |
 | `DELETE /:id` | Cancels the sign-in and closes its browser. Returns `204`. |
 
 ### `POST /api/settings/grimmory/test`

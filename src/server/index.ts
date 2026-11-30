@@ -7,6 +7,7 @@ import { CredentialStorageError } from "./security/credentials.js";
 import { registerAuthRoutes, requireAuth, sessionMiddleware } from "./auth.js";
 import { getDb, getSetting } from "./db/index.js";
 import { logger } from "./logger.js";
+import { goodreadsTrustedProxy } from "./security/goodreads-transport.js";
 import { createGlobalRateLimiter } from "./rate-limit.js";
 import { initScheduler } from "./scheduler.js";
 import settingsRouter from "./routes/settings.js";
@@ -21,6 +22,9 @@ const PORT = parseInt(process.env["PORT"] ?? "3000", 10);
 const IS_PROD = process.env["NODE_ENV"] === "production";
 
 const app = express();
+const listenerAddress = process.env["SHELFBRIDGE_BIND_ADDRESS"]?.trim() || undefined;
+app.set("listener address", listenerAddress);
+app.set("goodreads trusted proxy", goodreadsTrustedProxy(process.env["SHELFBRIDGE_GOODREADS_TRUSTED_PROXY"]?.trim()));
 
 // Enable when configured for reverse-proxy deployments. Trust only a single
 // proxy hop so forwarded headers are honored without accepting arbitrary chains.
@@ -120,6 +124,6 @@ if (IS_PROD) {
   });
 }
 
-app.listen(PORT, () => {
+app.listen({ port: PORT, host: listenerAddress }, () => {
   logger.info(`ShelfBridge listening on port ${PORT}`, { port: PORT, env: process.env["NODE_ENV"] });
 });

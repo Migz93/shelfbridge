@@ -2,7 +2,8 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { GOODREADS_SIGN_IN_KEYS } from "../../shared/types.js";
 import { getDb } from "../db/index.js";
-import { GOODREADS_SESSION_COOKIE } from "../security/credentials.js";
+import { readGoodreadsSessionRevision } from "../security/credentials.js";
+import { GOODREADS_TRANSPORT_ERROR, isGoodreadsTransportSecure } from "../security/goodreads-transport.js";
 import {
   GoodreadsBrowserError, cancelGoodreadsSignIn, finishGoodreadsSignIn,
   readGoodreadsSignInScreen, sendGoodreadsSignInInput, startGoodreadsSignIn
@@ -17,10 +18,6 @@ const inputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("text"), text: z.string().min(1).max(1024) }).strict(),
   z.object({ kind: z.literal("key"), key: z.enum(GOODREADS_SIGN_IN_KEYS) }).strict()
 ]);
-
-function savedSessionVersion(): string {
-  return getDb().prepare("SELECT value FROM app_settings WHERE key = ?").pluck().get(GOODREADS_SESSION_COOKIE) as string | undefined ?? "";
-}
 
 function trackedShelves(): { userId: string; shelf: string | null }[] {
   return getDb().prepare(`
@@ -42,15 +39,15 @@ export function createGoodreadsBrowserRouter(saveSession: (cookie: string) => vo
 
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
-    if (!req.secure && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(req.hostname)) {
-      res.status(403).json({ formErrors: ["Use HTTPS for browser sign-in. If a reverse proxy provides HTTPS, enable Trust Proxy in Settings → General."] });
+    if (!isGoodreadsTransportSecure(req)) {
+      res.status(403).json({ formErrors: [GOODREADS_TRANSPORT_ERROR] });
       return;
     }
     next();
   });
   router.post("/", async (req, res) => {
     try {
-      const id = await startGoodreadsSignIn(req.sessionId!, savedSessionVersion());
+      const id = await startGoodreadsSignIn(req.sessionId!, readGoodreadsSessionRevision(getDb()));
       res.status(201).json({ id });
     } catch (error) { report(res, error); }
   });
@@ -71,9 +68,9 @@ export function createGoodreadsBrowserRouter(saveSession: (cookie: string) => vo
   router.post("/:id/finish", async (req: Request<{ id: string }>, res) => {
     try {
       const tracked = trackedShelves();
-      await finishGoodreadsSignIn(req.sessionId!, req.params.id, async (cookie) => {
+      await finishGoodreadsSignIn(req.sessionId!, req.params.id, async (cookie, signal) => {
         try {
-          await verifyGoodreadsSessionAccess(cookie, tracked);
+          await verifyGoodreadsSessionAccess(cookie, tracked, signal);
         } catch {
           throw new GoodreadsBrowserError(
             "Could not verify Goodreads access. Finish signing in and check that this account can view the tracked shelves.",
@@ -81,7 +78,7 @@ export function createGoodreadsBrowserRouter(saveSession: (cookie: string) => vo
           );
         }
       }, (cookie, savedVersion) => {
-        if (savedVersion !== savedSessionVersion() || JSON.stringify(tracked) !== JSON.stringify(trackedShelves())) {
+        if (savedVersion !== readGoodreadsSessionRevision(getDb()) || JSON.stringify(tracked) !== JSON.stringify(trackedShelves())) {
           throw new GoodreadsBrowserError("Goodreads settings changed. Start sign-in again to verify the current shelves.", 409);
         }
         const parsed = settingsPatchSchema.safeParse({ goodreads: { sessionCookie: cookie } });

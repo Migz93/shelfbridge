@@ -9,7 +9,9 @@ import { scheduler } from "../scheduler.js";
 import { getRecentLogs, readRecentMachineLogs } from "../logger.js";
 import { APP_VERSION, BUILD_CHANNEL, BUILD_COMMIT } from "../version.js";
 import { logger } from "../logger.js";
-import { CHAPTARR_API_KEY, GOODREADS_SESSION_COOKIE, CredentialStorageError } from "../security/credentials.js";
+import { randomUUID } from "node:crypto";
+import { GOODREADS_TRANSPORT_ERROR, isGoodreadsTransportSecure } from "../security/goodreads-transport.js";
+import { CHAPTARR_API_KEY, GOODREADS_SESSION_COOKIE, GOODREADS_SESSION_REVISION, CredentialStorageError } from "../security/credentials.js";
 import { createGoodreadsBrowserRouter } from "./goodreads-browser.js";
 import { validateIntegrationUrl } from "../security/outbound.js";
 import {
@@ -42,6 +44,7 @@ export function applySettingsPatch(
     if (body.audiobookshelf?.addMenuLink !== undefined) setSettingForDb(db, "audiobookshelf.addMenuLink", String(body.audiobookshelf.addMenuLink));
     if (body.goodreads?.sessionCookie !== undefined) {
       setSettingForDb(db, GOODREADS_SESSION_COOKIE, body.goodreads.sessionCookie);
+      setSettingForDb(db, GOODREADS_SESSION_REVISION, randomUUID());
       db.prepare("UPDATE goodreads_connections SET status = 'untested'").run();
     }
   })();
@@ -109,6 +112,10 @@ router.patch("/", (req, res) => {
   }
   const body = parsed.data;
 
+  if (body.goodreads?.sessionCookie && !isGoodreadsTransportSecure(req)) {
+    res.status(403).json({ formErrors: [GOODREADS_TRANSPORT_ERROR] });
+    return;
+  }
   applySettingsPatch(getDb(), body);
   res.json(readSettings());
 });

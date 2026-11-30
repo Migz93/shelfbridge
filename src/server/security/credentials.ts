@@ -3,6 +3,11 @@ import type Database from "better-sqlite3";
 
 export const CHAPTARR_API_KEY = "chaptarr.apiKey";
 export const GOODREADS_SESSION_COOKIE = "goodreads.sessionCookie";
+export const GOODREADS_SESSION_REVISION = "goodreads.sessionRevision";
+
+export function readGoodreadsSessionRevision(db: Database.Database): string {
+  return db.prepare("SELECT value FROM app_settings WHERE key = ?").pluck().get(GOODREADS_SESSION_REVISION) as string | undefined ?? "";
+}
 
 export function isGlobalCredential(key: string): key is typeof CHAPTARR_API_KEY | typeof GOODREADS_SESSION_COOKIE {
   return key === CHAPTARR_API_KEY || key === GOODREADS_SESSION_COOKIE;

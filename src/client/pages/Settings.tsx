@@ -157,7 +157,7 @@ function GoodreadsTab({ settings, onSave }: { settings: AppSettings; onSave: () 
         <span className="text-sm text-on-surface-variant" role="status">{configured ? "Session saved" : "No session saved"}</span>
       </div>
       {!window.isSecureContext && (
-        <p className="text-sm text-on-surface-variant">Use HTTPS for browser sign-in. If a reverse proxy provides HTTPS, enable Trust Proxy in Settings → General.</p>
+        <p className="text-sm text-on-surface-variant">Use HTTPS to connect Goodreads. Behind a reverse proxy, configure its address and enable Trust Proxy.</p>
       )}
       <details>
         <summary className="cursor-pointer text-sm text-on-surface-variant">Manual session setup</summary>
@@ -174,7 +174,7 @@ function GoodreadsTab({ settings, onSave }: { settings: AppSettings; onSave: () 
           </SettingsField>
           <button
             type="button"
-            disabled={saving || !cookie.trim()}
+            disabled={saving || !window.isSecureContext || !cookie.trim()}
             onClick={() => void saveSession(cookie)}
             className="rounded-lg border border-outline-variant/20 px-4 py-2 text-sm disabled:opacity-50"
           >

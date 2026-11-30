@@ -6,6 +6,7 @@ import { cacheSourceCover } from "../../src/server/sync/covers.js";
 import { getUserState, upsertBookSource } from "../../src/server/sync/repository.js";
 import { pruneGoodreadsUserStatesMissingFromFetch } from "../../src/server/sync/pruning.js";
 import { hardcoverToGrimmoryRating, hasMeaningfulGoodreadsChange, sameNumber, sqliteNow, shouldGoodreadsOverwriteGrimmory } from "../../src/server/sync/sync-utils.js";
+import { applySettingsPatch } from "../../src/server/routes/settings.js";
 import { createTestDatabase } from "./test-db.js";
 import { seedProfile } from "./test-helpers.js";
 
@@ -37,7 +38,7 @@ test("Goodreads status writes respect update times and stop if the session chang
           ],
           updateGrimmoryStatus: async (_base: string, _token: string, id: number, status: string) => {
             writes.push({ id, status });
-            if (changeSession) db.prepare("INSERT INTO app_settings (key, value) VALUES ('goodreads.sessionCookie', '')").run();
+            if (changeSession) applySettingsPatch(db, { goodreads: { sessionCookie: "" } });
           },
           updateGrimmoryRating: async (_base: string, _token: string, _id: number, rating: number) => { ratings.push(rating); }
         },

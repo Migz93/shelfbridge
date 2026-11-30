@@ -298,8 +298,10 @@ shelf, and shelf mappings. The signed-in account can differ from the tracked
 account when Goodreads lets it view that member's shelves.
 
 Open **Settings → Goodreads → Connect Goodreads** from an HTTPS connection
-(or a loopback address). For HTTPS through a reverse proxy, configure it to send
-`X-Forwarded-Proto: https` and enable **Trust Proxy** under **Settings → General**.
+or a listener bound explicitly to loopback. For HTTPS through a reverse proxy, set
+`SHELFBRIDGE_GOODREADS_TRUSTED_PROXY` to its connection IP, configure it to set
+`X-Forwarded-Proto: https`, and enable **Trust Proxy** under **Settings → General**.
+See [deployment](deployment.md#goodreads-sign-in).
 Sign in in the temporary browser and select **Save connection**. ShelfBridge
 checks that the browser is signed in and can access each configured Goodreads
 import shelf before replacing the saved session. Cancelling
@@ -309,7 +311,7 @@ be used when Goodreads asks for sign-in again.
 The Docker image opens Chromium on a temporary virtual display for sign-in.
 ShelfBridge waits for a visible sign-in form and reports blocked pages. If a
 later page is blocked, use **Back** to return to sign-in. Saving, cancelling, or
-leaving the window open for ten minutes closes the browser. Scheduled sync reads Goodreads over HTTPS using
+leaving the window open for ten minutes closes the browser and stops verification. Scheduled sync reads Goodreads over HTTPS using
 the encrypted saved session. Manual session setup remains available in Settings.
 Goodreads access is read-only.
 
@@ -322,7 +324,7 @@ the tracked member's read state.
 
 Each book includes the Goodreads ID and link, title, author, ISBN-10 and
 ISBN-13, cover, and series name and position where supplied. ShelfBridge also
-imports the tracked member's personal rating, read date, date added, and
+imports the tracked member's personal rating, read date, and
 updated date where available. Month-only read dates keep that precision.
 
 ShelfBridge verifies the member and selected shelf, checks the reported total
@@ -378,7 +380,7 @@ Goodreads status and rating writes are one-way, but still freshness-aware. When
 Goodreads and Grimmory differ, ShelfBridge compares the available Goodreads update time with
 Grimmory `lastReadTime`. ShelfBridge keeps the Grimmory value if Grimmory is
 newer or if Grimmory has a timestamp and the Goodreads update time is unknown.
-Read and added dates are imported as their own fields.
+Read dates are stored independently of update times.
 
 ### Goodreads Shelf Discovery
 

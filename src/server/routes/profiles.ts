@@ -1,4 +1,4 @@
-import { CredentialStorageError, decryptCredential, encryptCredential, GOODREADS_SESSION_COOKIE } from "../security/credentials.js";
+import { CredentialStorageError, decryptCredential, encryptCredential, readGoodreadsSessionRevision } from "../security/credentials.js";
 import { Router } from "express";
 import { getDb, getSetting } from "../db/index.js";
 import { HARDCOVER_PERSONAL_ACCESS_TOKEN_PREFIX } from "../../shared/hardcover.js";
@@ -755,10 +755,9 @@ router.post("/:id/test/goodreads", async (req, res) => {
     return;
   }
 
-  const readSessionVersion = db.prepare("SELECT value FROM app_settings WHERE key = ?").pluck();
-  const sessionVersion = readSessionVersion.get(GOODREADS_SESSION_COOKIE);
+  const sessionVersion = readGoodreadsSessionRevision(db);
   const result = await testGoodreadsUser(userId);
-  if (readSessionVersion.get(GOODREADS_SESSION_COOKIE) !== sessionVersion) {
+  if (readGoodreadsSessionRevision(db) !== sessionVersion) {
     res.json({ ok: false, message: "The Goodreads session changed. Run the connection test again." });
     return;
   }
