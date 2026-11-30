@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fetchGoodreadsBooksWithSession, parseGoodreadsShelfPage } from "../../src/server/sync/goodreads.js";
+import { fetchGoodreadsBooksWithSession, parseGoodreadsShelfPage, verifyGoodreadsSessionAccess } from "../../src/server/sync/goodreads.js";
 
 function bookRow(id: number): string {
   return `<tr id="review_${1000 + id}">
@@ -46,7 +46,7 @@ test("a shared shelf uses the tracked member’s rating and preserves partial re
     rating: 4,
     readAt: "2026-11",
     dateAdded: "2026-10-21T00:00:00.000Z",
-    updatedAt: "2026-10-21T00:00:00.000Z",
+    updatedAt: null,
     bookLink: "https://www.goodreads.com/book/show/3-a-b",
     coverUrl: "https://covers.example.test/image.jpg"
   }]);
@@ -121,4 +121,21 @@ test("the All view uses its result count and recovers the tracked member’s exc
   assert.deepEqual(books.map(({ goodreadsId, shelf }) => [goodreadsId, shelf]), [
     ["3", "read"], ["4", "abandoned"]
   ]);
+});
+
+
+test("saving a session requires authentication even when a tracked shelf is public", async (t) => {
+  let signedIn = false;
+  const requests = t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "https://www.goodreads.com") {
+      return new Response(signedIn ? '{"authContextParams":{"signedIn":true}}' : '{"authContextParams":{"signedIn":false}}');
+    }
+    return new Response(shelfPage("read", [3], 1));
+  });
+  const shelves = [{ userId: "42", shelf: "read" }];
+  await assert.rejects(verifyGoodreadsSessionAccess("session=anonymous", shelves), /sign-in could not be verified/);
+  assert.equal(requests.mock.callCount(), 1);
+  signedIn = true;
+  await verifyGoodreadsSessionAccess("session=signed-in", shelves);
+  assert.equal(requests.mock.callCount(), 3);
 });

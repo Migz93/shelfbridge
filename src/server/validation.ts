@@ -51,7 +51,7 @@ const integrationSettingsSchema = z.object({
 const goodreadsSessionCookieSchema = z.string()
   .transform((value) => value.replace(/^\s*cookie:\s*/i, "").trim())
   .refine(
-    (value) => !value || (value.length <= 16_384 && value.split(";").every((pair) => /^[^=;\s:]+=[\x20-\x7e]*$/.test(pair.trim()))),
+    (value) => !value || (value.length <= 16_384 && !/[\r\n]/.test(value) && value.split(";").every((pair) => /^[^=;\s:]+=[\x20-\x7e]*$/.test(pair.trim()))),
     "Paste the Goodreads Cookie request header from a signed-in browser."
   );
 

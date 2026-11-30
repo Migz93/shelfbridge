@@ -331,6 +331,7 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 | 274-book shelf | Fetches three pages, switches to Goodreads' canonical tag filter, and sends the session only to Goodreads |
 | Invalid snapshots | Rejects missing rows, repeated books, changing totals, and wrong-profile pages |
 | Expired session | Reports that the saved session needs replacing without forwarding it |
+| Session verification | Rejects anonymous sessions even when a tracked shelf is publicly accessible |
 | Full library | Uses the All view's result count and recovers read state from the member's exclusive shelf pages |
 
 ### `tests/server/grimmory-state.test.ts` — Grimmory state ownership conflicts
@@ -357,6 +358,7 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 |---|---|
 | Settings, profiles, and sync request schemas | Invalid booleans, retention values, conflict strategies, malformed connections, and profile IDs are rejected before a route can access the database; accepted integration URLs are returned in canonical form while blanks still clear saved values |
 | Connection tests, job controls, and book actions | Malformed test payloads, schedule intervals, and external-ID write sources are rejected |
+| Goodreads cookie validation | Rejects embedded newlines and still accepts a Cookie prefix or an empty value |
 | Mutating route IDs | Book-action IDs must be complete positive integers, not permissive `parseInt` prefixes |
 | Route validation contract | A malformed settings mutation returns the documented structured 400 response before database access |
 | Mapping request schemas | Malformed Goodreads and Hardcover mappings are rejected before replacement |
@@ -468,7 +470,8 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 
 | Test | What it checks |
 |---|---|
-| Changed Goodreads shelf | A changed Goodreads shelf writes its mapped status to the matched Grimmory book and persists local state. |
+| Changed Goodreads shelf | A newer Goodreads update writes the mapped status and rating. An unknown update time only permits a write when Grimmory lacks a timestamp. |
+| Session replacement mid-sync | A session change during a Grimmory write stops further writes and imports from the stale snapshot. |
 | Matched-book ISBN update reconciled | A matched Goodreads book's newly-reported ISBN — not just newly-created sources — is reconciled, merging it with the existing book that now shares that ISBN. |
 | Invalid ISBN enrichment isolation | A checksum-invalid ISBN cannot attach an incoming Goodreads book to an unrelated existing source. |
 | Verified shelf removal | A failed fetch or dry run keeps memberships. A complete named shelf can prune its own missing entries and preserves other shelves and book identities. |
@@ -516,7 +519,8 @@ Checks the Grimmory connection-test response contract against successful and
 malformed upstream login responses. Exercises saving, replacing, omitting and
 clearing credentials, plus connection tests and Hardcover lists with fake
 integration responses. Verifies that editors remain available to replace
-unreadable Hardcover and Chaptarr credentials.
+unreadable Hardcover and Chaptarr credentials. A Goodreads test that started
+before a session replacement cannot change the saved connection status.
 
 ### `tests/server/profiles-hardcover-disable.test.ts` — Hardcover connection disable
 

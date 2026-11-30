@@ -193,6 +193,48 @@ test("saved integration credentials stay encrypted and work through connection r
   });
 });
 
+test("a Goodreads test from an old session cannot replace the reset connection status", async (t) => {
+  const profileId = seedProfile(db, "Credential change during Goodreads test");
+  db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled) VALUES (?, '42', 1)").run(profileId);
+  const originalFetch = globalThis.fetch;
+  let announceRequest: () => void;
+  let releaseRequest: () => void;
+  const requestStarted = new Promise<void>((resolve) => { announceRequest = resolve; });
+  const release = new Promise<void>((resolve) => { releaseRequest = resolve; });
+  t.mock.method(globalThis, "fetch", async (input: string | URL, init?: RequestInit) => {
+    if (new URL(input).hostname === "127.0.0.1") return originalFetch(input, init);
+    assert.equal(new URL(input).hostname, "www.goodreads.com");
+    const cookie = new Headers(init?.headers).get("cookie");
+    if (cookie === "session=original") {
+      announceRequest();
+      await release;
+    } else assert.equal(cookie, "session=replacement");
+    return new Response(`<title>Reader's books on Goodreads (0 books)</title>
+      <div id="paginatedShelfList"><a class="selectedShelf" href="/review/list/42?shelf=%23ALL%23">All (0)</a></div>`);
+  });
+  await withServer(async (baseUrl) => {
+    const changeSession = (sessionCookie: string) => originalFetch(baseUrl + "/api/settings", {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ goodreads: { sessionCookie } })
+    });
+    const testConnection = () => originalFetch(baseUrl + `/api/profiles/${profileId}/test/goodreads`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}"
+    });
+    assert.equal((await changeSession("session=original")).status, 200);
+    const pending = testConnection();
+    try {
+      await requestStarted;
+      assert.equal((await changeSession("session=replacement")).status, 200);
+    } finally { releaseRequest(); }
+    const stale = await (await pending).json();
+    assert.equal(stale.ok, false);
+    assert.match(stale.message, /session changed/);
+    const status = db.prepare("SELECT status FROM goodreads_connections WHERE profile_id = ?").pluck();
+    assert.equal(status.get(profileId), "untested");
+    assert.equal((await (await testConnection()).json()).ok, true);
+    assert.equal(status.get(profileId), "connected");
+  });
+});
+
 test("unreadable Hardcover and Chaptarr credentials can be replaced through their editors", async () => {
   const profileId = seedProfile(db, "Credential recovery profile");
   const damaged = "sbenc:v2:damaged";

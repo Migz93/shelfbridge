@@ -131,7 +131,7 @@ function parseBook($: CheerioAPI, element: Parameters<CheerioAPI>[0], userId: st
     text("date_read")
   ], true);
   const dateAdded = bookDate([cell("date_added").find("span[title]").first().attr("title") ?? "", text("date_added")]);
-  const updatedAt = bookDate([text("date_updated")]) ?? (readAt && readAt.length > 7 ? readAt : dateAdded);
+  const updatedAt = bookDate([text("date_updated")]);
   const cover = URL.parse(cell("cover").find("img").first().attr("src") ?? "", ORIGIN);
   const coverUrl = cover?.protocol === "https:" && !cover.pathname.includes("nophoto") && cover.pathname !== "/"
     ? cover.toString()
@@ -314,21 +314,18 @@ export async function testGoodreadsUser(userId: string): Promise<TestResult> {
 
 
 export async function verifyGoodreadsSessionAccess(session: string, tracked: { userId: string; shelf: string | null }[]): Promise<void> {
-  if (tracked.length === 0) {
-    const response = await fetch(ORIGIN, {
-      headers: { Cookie: session, "User-Agent": "ShelfBridge shelf sync" },
-      redirect: "manual",
-      signal: AbortSignal.timeout(20_000)
-    });
-    if (response.status !== 200) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error("Goodreads sign-in could not be verified.");
-    }
-    const html = await response.text();
-    if (!html.includes(":signed_in'") && !html.includes('"authContextParams":{"signedIn":true')) {
-      throw new Error("Goodreads sign-in could not be verified.");
-    }
-    return;
+  const response = await fetch(ORIGIN, {
+    headers: { Cookie: session, "User-Agent": "ShelfBridge shelf sync" },
+    redirect: "manual",
+    signal: AbortSignal.timeout(20_000)
+  });
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("Goodreads sign-in could not be verified.");
+  }
+  const html = await response.text();
+  if (!html.includes(":signed_in'") && !html.includes('"authContextParams":{"signedIn":true')) {
+    throw new Error("Goodreads sign-in could not be verified.");
   }
 
   for (const { userId, shelf } of tracked) {

@@ -26,7 +26,8 @@ export async function syncGoodreadsShelvesToGrimmory(
   baseUrl: string,
   grimmoryToken: string,
   dryRun: boolean,
-  adapters: SyncAdapters
+  adapters: SyncAdapters,
+  configurationUnchanged: () => boolean = () => true
 ): Promise<void> {
   type MappingRow = { id: number; source_list_name: string; grimmory_shelf_name: string; grimmory_shelf_id: number | null };
   const mappings = db.prepare(`
@@ -67,11 +68,13 @@ export async function syncGoodreadsShelvesToGrimmory(
   }
 
   for (const mapping of mappings) {
+    if (!configurationUnchanged()) return;
     const shelfName = mapping.source_list_name;
     const grimmoryBookIdSet = new Set<number>();
 
     try {
       const books = await adapters.fetchAllGoodreadsBooks(goodreadsUserId, [shelfName]);
+      if (!configurationUnchanged()) return;
       for (const book of books) {
         let gId: number | undefined;
         const goodreadsId = identifierVariants(book.goodreadsId).find((id) => grimmoryByGoodreadsId[id] !== undefined);
@@ -102,6 +105,7 @@ export async function syncGoodreadsShelvesToGrimmory(
     if (!shelfId) {
       try {
         shelfId = await adapters.ensureGrimmoryShelf(baseUrl, grimmoryToken, mapping.grimmory_shelf_name);
+        if (!configurationUnchanged()) return;
         db.prepare("UPDATE shelf_mappings SET grimmory_shelf_id = ? WHERE id = ?").run(shelfId, mapping.id);
       } catch (err) {
         logger.warn("Failed to resolve Grimmory shelf for Goodreads sync", { profileId, grimmoryShelfName: mapping.grimmory_shelf_name, error: err });
@@ -112,6 +116,7 @@ export async function syncGoodreadsShelvesToGrimmory(
     let currentIds: number[];
     try {
       currentIds = await adapters.fetchGrimmoryShelfBookIds(baseUrl, grimmoryToken, shelfId);
+      if (!configurationUnchanged()) return;
     } catch (err) {
       logger.warn("Failed to fetch Grimmory shelf for Goodreads sync", { profileId, shelfName, grimmoryShelfName: mapping.grimmory_shelf_name, error: err });
       continue;
@@ -125,9 +130,11 @@ export async function syncGoodreadsShelvesToGrimmory(
       } else {
         try {
           await adapters.addBooksToGrimmoryShelf(baseUrl, grimmoryToken, toAdd, shelfId);
+          if (!configurationUnchanged()) return;
           confirmedAdded = toAdd;
           logger.info("Synced Goodreads shelf to Grimmory shelf", { profileId, shelfName, grimmoryShelfName: mapping.grimmory_shelf_name, added: toAdd.length });
         } catch (err) {
+          if (!configurationUnchanged()) return;
           logger.warn("Failed to add books to Grimmory shelf from Goodreads", { profileId, grimmoryShelfName: mapping.grimmory_shelf_name, error: err });
         }
       }

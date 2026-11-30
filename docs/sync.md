@@ -301,8 +301,8 @@ Open **Settings → Goodreads → Connect Goodreads** from an HTTPS connection
 (or a loopback address). For HTTPS through a reverse proxy, configure it to send
 `X-Forwarded-Proto: https` and enable **Trust Proxy** under **Settings → General**.
 Sign in in the temporary browser and select **Save connection**. ShelfBridge
-checks access to each configured Goodreads import shelf before replacing the
-saved session. Cancelling
+checks that the browser is signed in and can access each configured Goodreads
+import shelf before replacing the saved session. Cancelling
 or failing verification keeps the earlier session. **Reconnect Goodreads** can
 be used when Goodreads asks for sign-in again.
 
@@ -323,9 +323,7 @@ the tracked member's read state.
 Each book includes the Goodreads ID and link, title, author, ISBN-10 and
 ISBN-13, cover, and series name and position where supplied. ShelfBridge also
 imports the tracked member's personal rating, read date, date added, and
-updated date where available. Month-only read dates keep that precision. If
-there is no updated date, the timestamp guard uses an exact read date or the
-date added.
+updated date where available. Month-only read dates keep that precision.
 
 ShelfBridge verifies the member and selected shelf, checks the reported total
 on each page, and requires all expected rows with distinct book IDs. An
@@ -378,9 +376,9 @@ older than Grimmory, it is also written to Grimmory via
 
 Goodreads status and rating writes are one-way, but still freshness-aware. When
 Goodreads and Grimmory differ, ShelfBridge compares the available Goodreads update time with
-Grimmory `lastReadTime`. Goodreads shelf pages that do not expose an update
-time use the exact read date or date added as a fallback. If Grimmory is newer, ShelfBridge skips the Goodreads write and
-keeps the Grimmory value because there is no reverse write path back to Goodreads.
+Grimmory `lastReadTime`. ShelfBridge keeps the Grimmory value if Grimmory is
+newer or if Grimmory has a timestamp and the Goodreads update time is unknown.
+Read and added dates are imported as their own fields.
 
 ### Goodreads Shelf Discovery
 
