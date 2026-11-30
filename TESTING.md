@@ -802,7 +802,8 @@ usable recovery path is established. Restoring data requires owner approval.
 Before stopping live, verify the record and its secure sources can recreate
 the service.
 
-The maintainer's nightly Docker backup script selects containers with `backup.enable=true` and archives the host directory associated with the live container name. Apply this label for live deployments enrolled in that backup job. Verify the script selects the actual data directory and assess backup availability separately. For standalone Docker use `--label backup.enable=true`. For Compose, set the service label `backup.enable: "true"` in the deployment-local configuration.
+Preserve deployment-specific labels and follow the local runbook for any
+host backup integration.
 
 Follow [disposable test cleanup](#disposable-test-cleanup)
 before replacing the live app. If configured E2E cleanup is deferred, preserve
@@ -828,7 +829,7 @@ Apply this policy to standalone and Compose deployments.
   file list and project settings for subsequent operations.
 
 Verify the image ID, Docker health, HTTP health, relevant app behaviour, and
-the `backup.enable` label for deployments enrolled in the nightly backup job. If verification fails, report the failure and
+the expected deployment labels. If verification fails, report the failure and
 preserve the recovery record. Use the recorded runtime settings and a verified
 compatible image or backup for any approved recovery. For Compose, update the
 deployment-local image override and use the recorded files and project settings.
