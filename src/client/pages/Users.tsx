@@ -175,7 +175,7 @@ function ProfileCard({
       <div className="grid gap-3 sm:grid-cols-3">
         <ConnectionPanel name="Grimmory" status={profile.grimmoryStatus} />
         <ConnectionPanel name="Hardcover" status={profile.hardcoverStatus} />
-        <ConnectionPanel name="Goodreads" status={profile.goodreadsLinked ? "connected" : "missing"} />
+        <ConnectionPanel name="Goodreads" status={profile.goodreadsStatus} />
       </div>
 
       <div className="grid grid-cols-2 gap-3 text-sm">
@@ -804,7 +804,7 @@ function UserGeneralOverview({ summary }: { summary: ProfileSummary }) {
       <div className="grid gap-3 md:grid-cols-3">
         <ConnectionPanel name="Grimmory" status={summary.grimmoryStatus} />
         <ConnectionPanel name="Hardcover" status={summary.hardcoverStatus} />
-        <ConnectionPanel name="Goodreads" status={summary.goodreadsLinked ? "connected" : "missing"} />
+        <ConnectionPanel name="Goodreads" status={summary.goodreadsStatus} />
       </div>
 
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
@@ -1095,10 +1095,12 @@ function GoodreadsTabContent({
 }) {
   const [grShelves, setGrShelves] = useState<string[] | null>(null);
   const [loadingShelves, setLoadingShelves] = useState(false);
+  const [shelfError, setShelfError] = useState<string | null>(null);
   const [grimmoryShelfNames, setGrimmoryShelfNames] = useState<string[]>([]);
   const initialized = useRef(false);
 
   const shelfOptions = Array.from(new Set([...GOODREADS_DEFAULT_SHELVES, ...(grShelves ?? [])])).sort();
+  const mappingShelves = Array.from(new Set([...(grShelves ?? []), ...Object.keys(shelfMappings)])).sort();
 
   useEffect(() => {
     if (initialized.current) return;
@@ -1120,11 +1122,12 @@ function GoodreadsTabContent({
 
   async function refreshShelves() {
     setLoadingShelves(true);
+    setShelfError(null);
     try {
       const { shelves } = await apiGet<{ shelves: string[] }>(`/api/profiles/${profileId}/goodreads/shelves`);
       setGrShelves(shelves);
-    } catch {
-      setGrShelves([]);
+    } catch (err) {
+      setShelfError(err instanceof Error ? err.message : "Could not refresh Goodreads shelves.");
     } finally {
       setLoadingShelves(false);
     }
@@ -1141,6 +1144,10 @@ function GoodreadsTabContent({
 
       {goodreadsEnabled && (<>
       <Field label="Goodreads User ID or Profile Slug">
+        <div className="mb-2 text-xs text-on-surface-variant">
+          Enter the Goodreads account to track. Manage the sign-in session in{" "}
+          <Link to="/settings?tab=goodreads" target="_blank" rel="noreferrer" className="underline">Settings → Goodreads</Link>.
+        </div>
         <TextInput value={goodreadsId} onChange={setGoodreadsId} placeholder="e.g. 12345678 or 12345678-alice" />
       </Field>
       <TestConnectionRow type="goodreads" testing={testing} testResults={testResults} onTest={() => onTest("goodreads")} />
@@ -1178,10 +1185,9 @@ function GoodreadsTabContent({
             <div className="text-sm text-on-surface-variant bg-background-container rounded-xl px-4 py-3 border border-outline-variant/20">
               Connect Goodreads first to configure shelf mappings.
             </div>
-          ) : grShelves === null ? (
-            <div className="text-sm text-on-surface-variant">Loading your Goodreads shelves...</div>
           ) : (
             <div className="space-y-3">
+              {shelfError && <p className="text-sm text-error" role="alert">{shelfError}</p>}
               <SourceMappingRow
                 label="Import Shelf"
                 description="Optionally only import books on this shelf."
@@ -1208,11 +1214,10 @@ function GoodreadsTabContent({
                   disabledLabel="Disabled"
                 />
               </SourceMappingRow>
-              {grShelves.length === 0 ? (
-                <div className="text-sm text-on-surface-variant bg-background-container rounded-xl px-4 py-3 border border-outline-variant/20">
-                  No custom shelves found on your Goodreads account.
-                </div>
-              ) : grShelves.map((shelf) => (
+              {grShelves?.length === 0 && mappingShelves.length === 0 && !shelfError && (
+                <p className="text-sm text-on-surface-variant">No custom shelves found for this Goodreads user.</p>
+              )}
+              {mappingShelves.map((shelf) => (
                 <SourceMappingRow
                   key={shelf}
                   label={shelf}

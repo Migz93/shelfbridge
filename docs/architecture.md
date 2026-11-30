@@ -159,7 +159,7 @@ migration:
 | `profiles` | One row per user; display name, enabled flag |
 | `grimmory_connections` | Per-profile Grimmory credentials and connection status |
 | `hardcover_connections` | Per-profile Hardcover API token, resolved username, and connection status |
-| `goodreads_connections` | Per-profile Goodreads user ID, parsed RSS display name, enabled flag, and connection status |
+| `goodreads_connections` | Per-profile Goodreads user ID, display name from the shelf page, enabled flag, and connection status |
 | `audiobookshelf_connections` | Per-profile Audiobookshelf enabled flag, API key, and connection status |
 | `sync_settings` | Per-profile sync toggles, source-tag setting, and schedule configuration |
 | `shelf_mappings` | Maps Hardcover lists or Goodreads custom shelves to Grimmory shelves; `source` field distinguishes `'hardcover'` from `'goodreads'`; includes `source_list_id`, `source_list_name`, and cached `grimmory_shelf_id` |
@@ -275,10 +275,10 @@ has a Hardcover API token (the list mapping section is hidden when
 The Goodreads tab has Sync Read State and Sync Shelves toggles plus a custom
 shelf ↔ Grimmory shelf mapping section that mirrors the Hardcover layout.
 
-Connection test endpoints accept credentials in the request body so the UI can
-test form values without requiring a save-first round trip. Successful Hardcover
-tests store the resolved Hardcover username. Successful Goodreads tests attempt
-to parse and store a display name from the public RSS channel title.
+Connection tests can accept form values before the profile is saved. Successful
+Hardcover tests store the resolved Hardcover username. Goodreads tests use the
+saved global session to open the tracked user's All shelf and read the display
+name from its page title. A successful test of the saved user ID stores that name.
 
 ### Books And Identity
 

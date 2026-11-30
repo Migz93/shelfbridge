@@ -20,6 +20,14 @@ import settingsRouter, { applySettingsPatch } from "../../src/server/routes/sett
 import { createTestDatabase } from "./test-db.js";
 import { seedProfile } from "./test-helpers.js";
 
+test("Goodreads session values must fit in one Cookie header line", () => {
+  for (const value of ["a=b;\nc=d", "a=b;\rc=d", "a=b;\r\nc=d", "Cookie:", " Cookie:  ", " "]) {
+    assert.equal(settingsPatchSchema.safeParse({ goodreads: { sessionCookie: value } }).success, false);
+  }
+  assert.equal(settingsPatchSchema.parse({ goodreads: { sessionCookie: "Cookie: a=b; c=d" } }).goodreads?.sessionCookie, "a=b; c=d");
+  assert.equal(settingsPatchSchema.parse({ goodreads: { sessionCookie: "" } }).goodreads?.sessionCookie, "");
+});
+
 test("settings patches reject malformed values and unsupported conflict strategies", () => {
   assert.equal(settingsPatchSchema.safeParse({ chaptarr: { addMenuLink: "true" } }).success, false);
   assert.equal(settingsPatchSchema.safeParse({ sync: { historyRetentionDays: -1 } }).success, false);

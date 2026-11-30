@@ -315,11 +315,25 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 |---|---|
 | Ownership resolution | Active, finished, and Audiobookshelf-owned siblings select one safe owner for a shared Hardcover record without input-order dependence. |
 
-### `tests/server/goodreads-xml.test.ts` — Goodreads XML decoding
+### `tests/server/goodreads-browser.test.ts` — Goodreads sign-in network restrictions
 
-| Test | What it checks |
+| Check | Coverage |
 |---|---|
-| XML entities | Named and numeric XML entities decode once while invalid or out-of-range code points stay safe. |
+| Browser egress | Allows the configured HTTPS sign-in and asset hosts and rejects local addresses, unrelated hosts and ports |
+| Browser proxy lifetime | Denies a loopback tunnel and stops accepting connections after browser cleanup |
+| Blocked sign-in navigation | Reports the HTTP error and manual fallback |
+
+### `tests/server/goodreads-shelves.test.ts` — Signed-in Goodreads shelf snapshots
+
+| Check | Coverage |
+|---|---|
+| Shared shelf data | Reads the tracked member's star rating and month-only date, book and series details, ISBNs, and cover |
+| 274-book shelf | Fetches three pages, switches to Goodreads' canonical tag filter, and sends the session only to Goodreads |
+| Invalid snapshots | Rejects missing rows, repeated books, changing totals, and wrong-profile pages |
+| Expired session | Reports that the saved session needs replacing without forwarding it |
+| Session verification | Rejects anonymous sessions even when a tracked shelf is publicly accessible |
+| Cancelled verification | Starting another tracked shelf stops after the verification signal aborts |
+| Full library | Uses the All view's result count and recovers read state from the member's exclusive shelf pages |
 
 ### `tests/server/grimmory-state.test.ts` — Grimmory state ownership conflicts
 
@@ -345,6 +359,7 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 |---|---|
 | Settings, profiles, and sync request schemas | Invalid booleans, retention values, conflict strategies, malformed connections, and profile IDs are rejected before a route can access the database; accepted integration URLs are returned in canonical form while blanks still clear saved values |
 | Connection tests, job controls, and book actions | Malformed test payloads, schedule intervals, and external-ID write sources are rejected |
+| Goodreads cookie validation | Rejects embedded newlines and an empty Cookie label while accepting a complete header or an explicit empty value |
 | Mutating route IDs | Book-action IDs must be complete positive integers, not permissive `parseInt` prefixes |
 | Route validation contract | A malformed settings mutation returns the documented structured 400 response before database access |
 | Mapping request schemas | Malformed Goodreads and Hardcover mappings are rejected before replacement |
@@ -456,9 +471,11 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 
 | Test | What it checks |
 |---|---|
-| Changed Goodreads shelf | A changed Goodreads shelf writes its mapped status to the matched Grimmory book and persists local state. |
+| Changed Goodreads shelf | A newer Goodreads update writes the mapped status and rating. An unknown update time only permits a write when Grimmory lacks a timestamp. |
+| Session replacement mid-sync | A session change during a Grimmory write stops further writes and imports from the stale snapshot. |
 | Matched-book ISBN update reconciled | A matched Goodreads book's newly-reported ISBN — not just newly-created sources — is reconciled, merging it with the existing book that now shares that ISBN. |
 | Invalid ISBN enrichment isolation | A checksum-invalid ISBN cannot attach an incoming Goodreads book to an unrelated existing source. |
+| Verified shelf removal | A failed fetch or dry run keeps memberships. A complete named shelf can prune its own missing entries and preserves other shelves and book identities. |
 
 ### `tests/server/chaptarr-orphan-cleanup.test.ts` — Chaptarr source removal cleanup
 
@@ -493,6 +510,7 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 | Test | What it checks |
 |---|---|
 | Scoped duplicate lookup | `GET /api/books/:id` scopes `fetchRows` to the requested book and its duplicate candidates, not the whole catalog. |
+| Goodreads Chaptarr action | Profile-filtered books qualify for the Chaptarr action while another profile has active Goodreads membership. Retained links alone do not qualify. |
 | Merge validation | The merge endpoint rejects a pair that isn't a live probable-duplicate match. |
 | Scoped delete cleanup | `DELETE /api/books/:id` cleans up only the deleted book's own `image_cache` rows (via `cleanupImageCacheForSourceIds`), leaving unrelated orphaned rows for the daily full reconcile rather than scanning the whole cache table on the request's hot path. |
 
@@ -502,7 +520,10 @@ Checks the Grimmory connection-test response contract against successful and
 malformed upstream login responses. Exercises saving, replacing, omitting and
 clearing credentials, plus connection tests and Hardcover lists with fake
 integration responses. Verifies that editors remain available to replace
-unreadable Hardcover and Chaptarr credentials.
+unreadable Hardcover and Chaptarr credentials. A Goodreads test that started
+before a session replacement cannot change the saved connection status. Cookie saves
+require a trusted forwarded HTTPS request or an explicitly loopback-bound listener.
+Rejected saves preserve the revision, and each successful save or clear changes it.
 
 ### `tests/server/profiles-hardcover-disable.test.ts` — Hardcover connection disable
 

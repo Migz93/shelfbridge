@@ -1,6 +1,6 @@
 import BetterSqlite3 from "better-sqlite3";
 import path from "path";
-import { CHAPTARR_API_KEY, decryptCredential, encryptCredential } from "../security/credentials.js";
+import { decryptCredential, encryptCredential, isGlobalCredential } from "../security/credentials.js";
 import { initSchema } from "./schema.js";
 
 const DATA_DIR = process.env["DATA_DIR"] ?? "./data";
@@ -28,7 +28,7 @@ export function getSetting(key: string, fallback: string): string {
   const db = getDb();
   const row = db.prepare("SELECT value FROM app_settings WHERE key = ?").get(key) as { value: string } | undefined;
   if (!row) return fallback;
-  return key === CHAPTARR_API_KEY ? decryptCredential(db, CHAPTARR_API_KEY, "global", row.value) : row.value;
+  return isGlobalCredential(key) ? decryptCredential(db, key, "global", row.value) : row.value;
 }
 
 export function setSetting(key: string, value: string): void {
@@ -36,7 +36,7 @@ export function setSetting(key: string, value: string): void {
 }
 
 export function setSettingForDb(db: BetterSqlite3.Database, key: string, value: string): void {
-  const stored = key === CHAPTARR_API_KEY ? encryptCredential(db, CHAPTARR_API_KEY, "global", value) : value;
+  const stored = isGlobalCredential(key) ? encryptCredential(db, key, "global", value) : value;
   db
     .prepare("INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .run(key, stored);

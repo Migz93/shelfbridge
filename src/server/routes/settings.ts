@@ -9,7 +9,10 @@ import { scheduler } from "../scheduler.js";
 import { getRecentLogs, readRecentMachineLogs } from "../logger.js";
 import { APP_VERSION, BUILD_CHANNEL, BUILD_COMMIT } from "../version.js";
 import { logger } from "../logger.js";
-import { CHAPTARR_API_KEY, CredentialStorageError } from "../security/credentials.js";
+import { randomUUID } from "node:crypto";
+import { GOODREADS_TRANSPORT_ERROR, isGoodreadsTransportSecure } from "../security/goodreads-transport.js";
+import { CHAPTARR_API_KEY, GOODREADS_SESSION_COOKIE, GOODREADS_SESSION_REVISION, CredentialStorageError } from "../security/credentials.js";
+import { createGoodreadsBrowserRouter } from "./goodreads-browser.js";
 import { validateIntegrationUrl } from "../security/outbound.js";
 import {
   chaptarrTestSchema,
@@ -39,17 +42,24 @@ export function applySettingsPatch(
     if (body.chaptarr?.addMenuLink !== undefined) setSettingForDb(db, "chaptarr.addMenuLink", String(body.chaptarr.addMenuLink));
     if (body.audiobookshelf?.baseUrl !== undefined) setSettingForDb(db, "audiobookshelf.baseUrl", validateIntegrationUrl(body.audiobookshelf.baseUrl));
     if (body.audiobookshelf?.addMenuLink !== undefined) setSettingForDb(db, "audiobookshelf.addMenuLink", String(body.audiobookshelf.addMenuLink));
+    if (body.goodreads?.sessionCookie !== undefined) {
+      setSettingForDb(db, GOODREADS_SESSION_COOKIE, body.goodreads.sessionCookie);
+      setSettingForDb(db, GOODREADS_SESSION_REVISION, randomUUID());
+      db.prepare("UPDATE goodreads_connections SET status = 'untested'").run();
+    }
   })();
 }
 
-function readSettings(): AppSettings {
-  let chaptarrApiKeyConfigured = false;
+function credentialConfigured(key: typeof CHAPTARR_API_KEY | typeof GOODREADS_SESSION_COOKIE): boolean {
   try {
-    chaptarrApiKeyConfigured = Boolean(getSetting(CHAPTARR_API_KEY, "").trim());
-  } catch (err) {
-    if (!(err instanceof CredentialStorageError)) throw err;
-    // Keep Settings available for re-entry when the saved key cannot be used.
+    return Boolean(getSetting(key, "").trim());
+  } catch (error) {
+    if (!(error instanceof CredentialStorageError)) throw error;
+    return false;
   }
+}
+
+function readSettings(): AppSettings {
   return {
     general: {
       trustProxy: getSetting("app.trustProxy", "false") === "true"
@@ -69,15 +79,20 @@ function readSettings(): AppSettings {
     },
     chaptarr: {
       baseUrl: getSetting("chaptarr.baseUrl", ""),
-      apiKeyConfigured: chaptarrApiKeyConfigured,
+      apiKeyConfigured: credentialConfigured(CHAPTARR_API_KEY),
       addMenuLink: getSetting("chaptarr.addMenuLink", "true") === "true",
     },
+    goodreads: { sessionConfigured: credentialConfigured(GOODREADS_SESSION_COOKIE) },
     audiobookshelf: {
       baseUrl: getSetting("audiobookshelf.baseUrl", ""),
       addMenuLink: getSetting("audiobookshelf.addMenuLink", "true") === "true",
     },
   };
 }
+
+router.use("/goodreads/browser", createGoodreadsBrowserRouter((sessionCookie) => {
+  applySettingsPatch(getDb(), { goodreads: { sessionCookie } });
+}));
 
 router.get("/", (_req, res) => {
   res.json(readSettings());
@@ -97,6 +112,10 @@ router.patch("/", (req, res) => {
   }
   const body = parsed.data;
 
+  if (body.goodreads?.sessionCookie && !isGoodreadsTransportSecure(req)) {
+    res.status(403).json({ formErrors: [GOODREADS_TRANSPORT_ERROR] });
+    return;
+  }
   applySettingsPatch(getDb(), body);
   res.json(readSettings());
 });

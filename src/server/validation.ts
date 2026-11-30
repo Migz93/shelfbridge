@@ -48,6 +48,20 @@ const integrationSettingsSchema = z.object({
   addMenuLink: z.boolean().optional()
 }).strict();
 
+const goodreadsSessionCookieSchema = z.string()
+  .transform((value, context) => {
+    const cookie = value.replace(/^\s*cookie:\s*/i, "").trim();
+    if (value && !cookie) {
+      context.addIssue({ code: "custom", message: "Paste the Goodreads Cookie request header from a signed-in browser." });
+      return z.NEVER;
+    }
+    return cookie;
+  })
+  .refine(
+    (value) => !value || (value.length <= 16_384 && !/[\r\n]/.test(value) && value.split(";").every((pair) => /^[^=;\s:]+=[\x20-\x7e]*$/.test(pair.trim()))),
+    "Paste the Goodreads Cookie request header from a signed-in browser."
+  );
+
 export const settingsPatchSchema = z.object({
   general: z.object({ trustProxy: z.boolean().optional() }).strict().optional(),
   grimmory: integrationSettingsSchema.optional(),
@@ -58,7 +72,8 @@ export const settingsPatchSchema = z.object({
     conflictStrategy: conflictStrategySchema.optional()
   }).strict().optional(),
   chaptarr: integrationSettingsSchema.extend({ apiKey: z.string().optional() }).optional(),
-  audiobookshelf: integrationSettingsSchema.optional()
+  audiobookshelf: integrationSettingsSchema.optional(),
+  goodreads: z.object({ sessionCookie: goodreadsSessionCookieSchema.optional() }).strict().optional()
 }).strict();
 
 export const syncRunSchema = z.object({
