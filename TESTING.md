@@ -759,21 +759,21 @@ its storage, and the task record, and report the deferred cleanup.
 Otherwise, remove only the task's smoke and E2E containers with
 `docker rm -fv`, then remove its recorded disposable volumes if unused.
 Close only the task's recorded SSH forwards. At closeout, check
-task candidate tags against the live and rollback image IDs. Remove only
+task candidate tags against the live image ID and any retained recovery images. Remove only
 unused task tags that are no longer needed for a pending deployment or review.
 Preserve resources whose ownership or use is unclear. A shared name prefix
 alone does not establish ownership. Keep the task record until cleanup is
 verified, including entries for any resources whose cleanup was deferred.
-Keep the separate `Live recovery` entry and its rollback tag according to
+Keep the separate `Live recovery` entry according to
 [live replacement and verification](#live-replacement-and-verification).
 
 ### Live replacement and verification
 
 Before stopping or removing the live container, write a separate
 `Live recovery` entry in private task storage.
-Link it to the task and record the live name, prior and candidate image IDs,
-the `<app>:rollback-<id>` tag, and the deployment method. Record non-secret
-settings and reference existing secure sources for credentials.
+Record the live name, prior and candidate image IDs, deployment method, and
+the prior image's source revision or registry reference when available. Record
+non-secret settings and reference existing secure sources for credentials.
 
 Before replacement, assess pending database migrations and whether the prior
 image can use the resulting schema. Record that assessment and the owner's
@@ -800,8 +800,10 @@ usable recovery path is established. Restoring data requires owner approval.
   runtime overrides.
 
 Before stopping live, verify the record and its secure sources can recreate
-the service. Apply the rollback tag to the recorded prior image and verify it
-resolves to that ID. Follow [disposable test cleanup](#disposable-test-cleanup)
+the service. Include `backup.enable=true` on the managed live container. For
+standalone Docker use `--label backup.enable=true`; for Compose set the service
+label `backup.enable: "true"` in the deployment-local configuration. Follow
+[disposable test cleanup](#disposable-test-cleanup)
 before replacing the live app. If configured E2E cleanup is deferred, preserve
 the instance and storage, report the reason, and wait for the owner's decision
 before live replacement.
@@ -824,18 +826,16 @@ Apply this policy to standalone and Compose deployments.
   Recreate only that service with pulls and builds disabled. Use the same
   file list and project settings for subsequent operations.
 
-Verify the image ID, Docker health, HTTP health, and relevant app behaviour.
-If verification fails, report the failure and keep the prior image available.
-For an approved rollback with compatible live data, apply the same deployment
-authorization policy above. Stop and remove the failed replacement if it
-exists, preserving its data. Recreate the live container from the recorded
-rollback tag and settings through the same deployment method. For Compose,
-set the recorded persistent image override to the rollback tag and use the
-recorded file list and project settings to recreate the service. Repeat the
-health checks. Preserve the recovery entry,
-the settings it references, and the rollback tag during task closeout.
-Remove the entry and tag only after the owner confirms fallback is no longer
-needed and the tag is verified unused.
+Verify the image ID, Docker health, HTTP health, relevant app behaviour, and
+the live `backup.enable` label. If verification fails, report the failure and
+preserve the recovery record. Use the recorded runtime settings and a verified
+compatible image or backup for any approved recovery. For Compose, update the
+deployment-local image override and use the recorded files and project settings.
+Repeat the health and label checks after recovery.
+
+Once the replacement passes verification, remove unused superseded task-owned
+image references according to [Docker cleanup at task closeout](AGENTS.md#docker-cleanup-at-task-closeout).
+Keep the recovery record in private storage.
 
 Check configured behaviour separately from disposable startup. When relevant,
 verify that the dashboard and Settings load, that unauthenticated routes return
