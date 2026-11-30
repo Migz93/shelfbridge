@@ -663,7 +663,7 @@ When a test is agreed and written, add a row for it in the relevant table above.
 ## Manual Smoke Test
 
 1. Before running checks, record the source revision and planned candidate
-   tag in a task section in the Docker host checkout's ignored `LOCAL.md`.
+   tag in the private task record.
    Identify the task by branch or PR and a unique test ID. Create the file if
    absent and preserve other entries. Verify that the build context matches
    the recorded revision after applying the Docker ignore rules. If it differs,
@@ -746,8 +746,10 @@ When a test is agreed and written, add a row for it in the relevant table above.
 ### Disposable test cleanup
 
 Clean up after validation and check for leftovers at PR close or cancellation.
-Read the task section in the Docker host checkout's `LOCAL.md` even if a
-different chat created the resources. Check exact names or IDs and concurrent
+Follow [Docker cleanup at task closeout](AGENTS.md#docker-cleanup-at-task-closeout)
+for generated devcontainer images, the dependency volume, candidate images
+and builder cache. Read the private task record even if a different chat
+created the resources. Check exact names or IDs and concurrent
 use before removing anything. Before removing a configured E2E instance,
 confirm new scheduled and manual integration runs are prevented throughout
 the active-job check and container removal. Then check its active integration
@@ -768,7 +770,7 @@ Keep the separate `Live recovery` entry and its rollback tag according to
 ### Live replacement and verification
 
 Before stopping or removing the live container, write a separate
-`Live recovery` entry in the Docker host checkout's ignored `LOCAL.md`.
+`Live recovery` entry in private task storage.
 Link it to the task and record the live name, prior and candidate image IDs,
 the `<app>:rollback-<id>` tag, and the deployment method. Record non-secret
 settings and reference existing secure sources for credentials.

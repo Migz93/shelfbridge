@@ -96,7 +96,7 @@ the checkout. Preserve unrelated local settings and point the volume at
 concurrent use and follow the [devcontainer removal rules](#close-out-finished-or-cancelled-work)
 before a rebuild that removes the existing container. Before removal,
 record each retained non-disposable volume's exact Docker name, mount path,
-and options in the ignored `LOCAL.md`. Configure the replacement to mount
+and options in the private retained-volume record. Configure the replacement to mount
 those same volumes explicitly, preserving their contents. If the launcher cannot express
 those mounts, use a Dev Container client with the local config instead.
 Verify the retained mounts after rebuilding.
@@ -129,6 +129,18 @@ Documentation-only and review-only tasks do not trigger this deployment flow.
 The PR and review gates below still apply.
 
 ---
+
+## Docker cleanup at task closeout
+
+Apply this checklist after successful validation, failed checks and cancellation.
+Follow the project's teardown timing, active-job checks and deployment gates.
+
+1. Record exact container names and IDs, image tags and IDs, volume names and any isolated builder name in the private task record as resources are created. Keep host setup in the local runbook.
+2. Before removal, confirm task ownership, inspect mounts and check references from running and stopped containers, builds and concurrent work. A name prefix alone does not establish ownership. Defer cleanup if ownership or use is unclear.
+3. Stop and remove task-owned disposable containers, then remove unused task-owned disposable volumes and superseded candidate, test and generated devcontainer images. Remove images by exact recorded tag or ID without forcing removal. Preserve resources needed for pending work and keep live images, persistent data and explicitly retained volumes.
+4. For each rollback tag created, record what it protects and when to review it. Remove a retired fallback only after the owner releases it and the image is verified unused. Retain the recovery record under the project's recovery policy.
+5. Run `docker buildx du --builder <name>` to check cache usage and reclaimable space for the selected builder. Reclaim isolated task cache only after confirming the builder is task-owned and idle. Manage shared cache separately under a builder-scoped maintenance policy with age or size limits and an active-build check. Keep host-wide pruning out of task closeout.
+6. Verify removals and record retained or deferred resources and the reason in the private task handoff.
 
 ## GitHub Workflow
 
@@ -431,7 +443,7 @@ needs to happen on a disconnected client.
 When the PR closes or the owner cancels, check for concurrent use before
 removing any task resource, including when a PR closes without merging.
 Defer cleanup for resources another chat or process is using. Read the
-task record in the Docker host checkout's ignored `LOCAL.md` and follow
+private task record and follow [Docker cleanup at task closeout](#docker-cleanup-at-task-closeout) and
 [disposable test cleanup](TESTING.md#disposable-test-cleanup) for leftovers.
 Keep the separate `Live recovery` entry and rollback tag until the owner
 releases the fallback and the tag is verified unused. See
@@ -443,7 +455,7 @@ path. Verify the workspace mount and inspect all mounts before removing the
 container. Stop it before removal. Use the launcher or `docker rm -v` only
 if every anonymous volume is confirmed disposable. Otherwise, before removal,
 record each retained non-disposable anonymous volume's exact Docker name,
-mount path, and options in a retained-volume section of the ignored `LOCAL.md`.
+mount path, and options in the private retained-volume record.
 Keep that section available for the next devcontainer setup. Remove the
 container with `docker rm` without `-v`. Separately remove only the exact
 dependency volume if it is confirmed task-owned, disposable, and unused.
