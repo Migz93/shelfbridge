@@ -72,16 +72,17 @@ async function launch(state: SignIn): Promise<void> {
   });
   state.browser.once("disconnected", () => { void close(state); });
   if (state.closing) return;
-  state.context = await state.browser.newContext({
+  const context = await state.browser.newContext({
     viewport: WINDOW, acceptDownloads: false, serviceWorkers: "block"
   });
-  const page = await state.context.newPage();
-  state.page = page;
-  state.context.on("page", (popup) => {
-    state.page = popup;
-    popup.once("close", () => { if (state.page === popup) state.page = page; });
+  state.context = context;
+  context.on("page", (page) => {
+    state.page = page;
+    page.once("close", () => {
+      if (state.page === page) state.page = context.pages().filter((candidate) => !candidate.isClosed()).at(-1);
+    });
   });
-  state.context.on("response", (response) => {
+  context.on("response", (response) => {
     const request = response.request();
     if (!request.isNavigationRequest()) return;
     // A popup can start a navigation before Playwright assigns it a frame.
@@ -91,6 +92,7 @@ async function launch(state: SignIn): Promise<void> {
       if (frame === owner.mainFrame()) state.navigationStatuses.set(owner, response.status());
     } catch { /* No frame is available for this request yet. */ }
   });
+  const page = await context.newPage();
   const response = await page.goto(SIGN_IN_URL, { waitUntil: "domcontentloaded", timeout: 20_000 });
   assertGoodreadsPageAvailable(response?.status());
   try {

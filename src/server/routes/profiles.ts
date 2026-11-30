@@ -550,7 +550,7 @@ router.get("/:id/goodreads/shelves", async (req, res) => {
   const db = getDb();
   const id = parseInt(req.params["id"] ?? "0", 10);
   const gr = db.prepare("SELECT goodreads_user_id FROM goodreads_connections WHERE profile_id = ?").get(id) as { goodreads_user_id: string } | undefined;
-  if (!gr?.goodreads_user_id) { res.status(400).json({ error: "Goodreads not configured" }); return; }
+  if (!gr?.goodreads_user_id) { res.status(400).json({ formErrors: ["Goodreads not configured"] }); return; }
   try {
     const shelves = await fetchGoodreadsCustomShelves(gr.goodreads_user_id);
     res.json({ shelves });

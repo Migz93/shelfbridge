@@ -13,7 +13,7 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
   const [screenError, setScreenError] = useState("");
   const [saving, setSaving] = useState(false);
   const [opening, setOpening] = useState(false);
-  const modal = useModalA11y(true, onClose);
+  const modal = useModalA11y(true, () => { if (!saving) onClose(); });
   const browserKeyboard = useRef<HTMLInputElement>(null);
   const active = useRef<string | undefined>(undefined);
   const queued = useRef<Promise<unknown>>(Promise.resolve());
@@ -26,7 +26,7 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
   useEffect(() => () => {
     const current = active.current;
     active.current = undefined;
-    if (current) void apiDelete(`${BASE}/${current}`).catch(() => {});
+    if (current) void enqueue(() => apiDelete(`${BASE}/${current}`)).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -200,7 +200,7 @@ export function GoodreadsSignIn({ onClose, onSaved }: { onClose: () => void; onS
               {opening ? "Opening Goodreads…" : "Open sign-in"}
             </button>
           )}
-          <button type="button" onClick={onClose} className="rounded-lg border border-outline-variant/20 px-4 py-2 text-sm">Cancel</button>
+          <button type="button" disabled={saving} onClick={onClose} className="rounded-lg border border-outline-variant/20 px-4 py-2 text-sm disabled:opacity-50">Cancel</button>
         </div>
       </div>
     </div>

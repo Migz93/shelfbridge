@@ -1146,7 +1146,7 @@ function GoodreadsTabContent({
       <Field label="Goodreads User ID or Profile Slug">
         <div className="mb-2 text-xs text-on-surface-variant">
           Enter the Goodreads account to track. Manage the sign-in session in{" "}
-          <Link to="/settings?tab=goodreads" className="underline">Settings → Goodreads</Link>.
+          <Link to="/settings?tab=goodreads" target="_blank" rel="noreferrer" className="underline">Settings → Goodreads</Link>.
         </div>
         <TextInput value={goodreadsId} onChange={setGoodreadsId} placeholder="e.g. 12345678 or 12345678-alice" />
       </Field>
