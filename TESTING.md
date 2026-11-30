@@ -800,10 +800,10 @@ usable recovery path is established. Restoring data requires owner approval.
   runtime overrides.
 
 Before stopping live, verify the record and its secure sources can recreate
-the service.
+the service and the recorded prior image ID resolves locally. Keep that image
+available until replacement passes verification.
 
-Preserve deployment-specific labels and follow the local runbook for any
-host backup integration.
+Record the expected deployment labels from the live container and any owner-approved changes. Follow the local runbook for host backup integration.
 
 Follow [disposable test cleanup](#disposable-test-cleanup)
 before replacing the live app. If configured E2E cleanup is deferred, preserve
