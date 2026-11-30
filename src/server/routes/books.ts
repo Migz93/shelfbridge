@@ -379,6 +379,7 @@ function matchesAction(
   idReviewBookIds: Set<number>,
   probableDuplicateIds: Set<number>,
   grimmoryBookIds: Set<number>,
+  goodreadsBookIds: Set<number>,
   chaptarrMonitoredBookIds: Set<number>,
   chaptarrHasFileBookIds: Set<number>,
   activeChaptarrIdMismatchBookIds: Set<number>,
@@ -393,7 +394,7 @@ function matchesAction(
     case "probable-duplicates":
       return probableDuplicateIds.has(row.book_id);
     case "add-to-chaptarr":
-      return (row.hardcover_book_id !== null || row.goodreads_book_link !== null)
+      return (row.hardcover_book_id !== null || goodreadsBookIds.has(row.book_id))
         && !chaptarrMonitoredBookIds.has(row.book_id)
         && !chaptarrHasFileBookIds.has(row.book_id);
     case "grab-in-chaptarr":
@@ -445,7 +446,7 @@ function matchesFilters(row: DbBookRow, opts: {
     if (!row.has_any_ubs) return false;
   }
   if (opts.excludedProfileIds.includes(row.profile_id)) return false;
-  if (opts.action && !matchesAction(row, opts.action, opts.idReviewBookIds, opts.probableDuplicateIds, opts.grimmoryBookIds, opts.chaptarrMonitoredBookIds, opts.chaptarrHasFileBookIds, opts.activeChaptarrIdMismatchBookIds, opts.absRuntimeMismatchBookIds)) return false;
+  if (opts.action && !matchesAction(row, opts.action, opts.idReviewBookIds, opts.probableDuplicateIds, opts.grimmoryBookIds, opts.goodreadsBookIds, opts.chaptarrMonitoredBookIds, opts.chaptarrHasFileBookIds, opts.activeChaptarrIdMismatchBookIds, opts.absRuntimeMismatchBookIds)) return false;
   if (opts.chaptarr && !matchesChaptarrPresence(row.book_id, opts.chaptarr, opts.chaptarrPresentBookIds)) return false;
   if (opts.includedSources.length > 0 && !opts.includedSources.some((s) => matchesSource(row, s, opts.hardcoverBookIds, opts.goodreadsBookIds, opts.onDiskBookIds))) return false;
   if (opts.excludedSources.some((s) => matchesSource(row, s, opts.hardcoverBookIds, opts.goodreadsBookIds, opts.onDiskBookIds))) return false;
@@ -938,7 +939,7 @@ router.get("/", (req, res) => {
 
   const passesPresence = (row: DbBookRow) =>
     (!chaptarr || matchesChaptarrPresence(row.book_id, chaptarr, chaptarrPresentBookIds)) &&
-    (!action || matchesAction(row, action, idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds));
+    (!action || matchesAction(row, action, idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds));
   const passesSource = (row: DbBookRow) =>
     (includedSources.length === 0 || includedSources.some((s) => matchesSource(row, s, hardcoverBookIds, goodreadsBookIds, onDiskBookIds))) &&
     !excludedSources.some((s) => matchesSource(row, s, hardcoverBookIds, goodreadsBookIds, onDiskBookIds));
@@ -953,10 +954,10 @@ router.get("/", (req, res) => {
 
   const chaptarrInCount = countGroups(profileRows.filter((row) => matchesChaptarrPresence(row.book_id, "in", chaptarrPresentBookIds)));
   const chaptarrOutCount = countGroups(profileRows.filter((row) => matchesChaptarrPresence(row.book_id, "out", chaptarrPresentBookIds)));
-  const addToChaptarrCount = countGroups(profileRows.filter((row) => matchesAction(row, "add-to-chaptarr", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
-  const grabInChaptarrCount = countGroups(profileRows.filter((row) => matchesAction(row, "grab-in-chaptarr", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
-  const reviewInGrimmoryCount = countGroups(profileRows.filter((row) => matchesAction(row, "review-in-grimmory", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
-  const fixChaptarrIdCount = countGroups(profileRows.filter((row) => matchesAction(row, "fix-chaptarr-id", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
+  const addToChaptarrCount = countGroups(profileRows.filter((row) => matchesAction(row, "add-to-chaptarr", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
+  const grabInChaptarrCount = countGroups(profileRows.filter((row) => matchesAction(row, "grab-in-chaptarr", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
+  const reviewInGrimmoryCount = countGroups(profileRows.filter((row) => matchesAction(row, "review-in-grimmory", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
+  const fixChaptarrIdCount = countGroups(profileRows.filter((row) => matchesAction(row, "fix-chaptarr-id", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
   const idReviewCount = countGroups(profileRows.filter((row) => idReviewBookIds.has(row.book_id)));
   const probableDuplicateCount = countGroups(profileRows.filter((row) => probableDuplicateIds.has(row.book_id)));
 

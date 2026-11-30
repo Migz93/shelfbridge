@@ -39,7 +39,10 @@ export async function openGoodreadsBrowserProxy(): Promise<{ url: string; close:
       return;
     }
     if (client.destroyed) return;
-    const upstream = connect({ host: addresses[0]!.address, port: 443 });
+    // A bridge-networked container may have no IPv6 route even when DNS
+    // returns both families. Connect to a validated IPv4 address if available.
+    const upstreamAddress = addresses.find(({ family }) => family === 4) ?? addresses[0]!;
+    const upstream = connect({ host: upstreamAddress.address, port: 443 });
     track(upstream);
     client.on("error", () => upstream.destroy());
     client.on("close", () => upstream.destroy());

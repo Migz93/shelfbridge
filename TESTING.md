@@ -506,6 +506,7 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 | Test | What it checks |
 |---|---|
 | Scoped duplicate lookup | `GET /api/books/:id` scopes `fetchRows` to the requested book and its duplicate candidates, not the whole catalog. |
+| Goodreads Chaptarr action | Profile-filtered books qualify for the Chaptarr action while another profile has active Goodreads membership. Retained links alone do not qualify. |
 | Merge validation | The merge endpoint rejects a pair that isn't a live probable-duplicate match. |
 | Scoped delete cleanup | `DELETE /api/books/:id` cleans up only the deleted book's own `image_cache` rows (via `cleanupImageCacheForSourceIds`), leaving unrelated orphaned rows for the daily full reconcile rather than scanning the whole cache table on the request's hot path. |
 
