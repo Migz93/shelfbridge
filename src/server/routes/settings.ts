@@ -121,13 +121,12 @@ router.patch("/", (req, res) => {
 });
 
 router.post("/grimmory/test", async (req, res) => {
-  const parsed = integrationTestSchema.safeParse(req.body);
+  const parsed = integrationTestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json(validationErrorResponse(parsed.error));
     return;
   }
-  const { baseUrl } = parsed.data;
-  const url = baseUrl ?? getSetting("grimmory.baseUrl", "");
+  const url = getSetting("grimmory.baseUrl", "");
   if (!url) {
     res.json({ ok: false, message: "No base URL configured" });
     return;
@@ -142,8 +141,8 @@ router.post("/chaptarr/test", async (req, res) => {
     res.status(400).json(validationErrorResponse(parsed.error));
     return;
   }
-  const { baseUrl, apiKey } = parsed.data;
-  const url = baseUrl ?? getSetting("chaptarr.baseUrl", "");
+  const { apiKey } = parsed.data;
+  const url = getSetting("chaptarr.baseUrl", "");
   const key = apiKey?.trim() ? apiKey : getSetting(CHAPTARR_API_KEY, "");
   if (!url || !key) {
     res.json({ ok: false, message: "Base URL and API key are required" });
@@ -154,13 +153,12 @@ router.post("/chaptarr/test", async (req, res) => {
 });
 
 router.post("/audiobookshelf/test", async (req, res) => {
-  const parsed = integrationTestSchema.safeParse(req.body);
+  const parsed = integrationTestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json(validationErrorResponse(parsed.error));
     return;
   }
-  const { baseUrl } = parsed.data;
-  const url = (baseUrl ?? getSetting("audiobookshelf.baseUrl", "")).trim();
+  const url = getSetting("audiobookshelf.baseUrl", "").trim();
   if (!url) {
     res.json({ ok: false, message: "No base URL configured" });
     return;

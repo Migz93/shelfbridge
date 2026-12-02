@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { UnsafeIntegrationUrlError, validateIntegrationUrl, validateOutboundUrl } from "./security/outbound.js";
+import { UnsafeIntegrationUrlError, validateIntegrationUrl } from "./security/outbound.js";
 
 export function parsePositiveId(value: string | undefined): number | null {
   if (value === undefined || !/^\d+$/.test(value)) return null;
@@ -8,26 +8,6 @@ export function parsePositiveId(value: string | undefined): number | null {
 }
 
 const conflictStrategySchema = z.enum(["latest_wins", "grimmory_wins", "hardcover_wins"]);
-
-const suppliedOutboundUrlSchema = z.string().transform((value, context) => {
-  try {
-    return validateOutboundUrl(value);
-  } catch (error) {
-    context.addIssue({
-      code: "custom",
-      message: error instanceof UnsafeIntegrationUrlError ? error.message : "Integration URL must be valid"
-    });
-    return z.NEVER;
-  }
-});
-
-// Test buttons submit their current form value even when it is blank. Preserve
-// the route-level "not configured" response in that case while still rejecting
-// any non-blank URL that violates the outbound request policy.
-const optionalSuppliedOutboundUrlSchema = z.preprocess(
-  (value) => typeof value === "string" && !value.trim() ? undefined : value,
-  suppliedOutboundUrlSchema.optional()
-);
 
 // Saved integration URLs may be blank to clear a configured value. Non-blank
 // values still use the same URL policy as every outbound integration request.
@@ -81,9 +61,7 @@ export const syncRunSchema = z.object({
   dryRun: z.boolean().optional()
 }).strict();
 
-export const integrationTestSchema = z.object({
-  baseUrl: optionalSuppliedOutboundUrlSchema
-}).strict();
+export const integrationTestSchema = z.object({}).strict();
 
 export const chaptarrTestSchema = integrationTestSchema.extend({
   apiKey: z.string().optional()
@@ -91,8 +69,7 @@ export const chaptarrTestSchema = integrationTestSchema.extend({
 
 export const profileGrimmoryTestSchema = z.object({
   username: z.string().optional(),
-  password: z.string().optional(),
-  baseUrl: optionalSuppliedOutboundUrlSchema
+  password: z.string().optional()
 }).strict();
 
 export const profileHardcoverTestSchema = z.object({ apiToken: z.string().optional() }).strict();

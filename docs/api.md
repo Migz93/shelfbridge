@@ -199,12 +199,9 @@ minutes. Responses are marked `no-store`.
 
 ### `POST /api/settings/grimmory/test`
 
-Tests connectivity to the global Grimmory base URL.
-
-**Body**
-```json
-{ "baseUrl": "http://grimmory:8080" }
-```
+Tests connectivity to the saved global Grimmory base URL. Save a changed URL
+in settings before testing. Send an empty object or omit the body. The
+Chaptarr and Audiobookshelf server tests also use their saved URLs.
 
 **Response** — `TestResult`
 ```json
@@ -463,16 +460,17 @@ full replace — all existing mappings are deleted and the new set is inserted.
 
 ## Connection Tests
 
-All test endpoints accept credentials in the request body. If body credentials are
-provided they are used directly for the test — no save-first round trip is needed.
-If a stored connection exists, its status is updated after a test regardless of
+Profile connection tests accept optional credentials in the request body. The
+Grimmory test uses the saved profile URL override or the saved global URL.
+Save a new URL before testing, including for LAN-hosted integrations. If a
+stored connection exists, its status is updated after the test regardless of
 which credentials were used.
 
 ### `POST /api/profiles/:id/test/grimmory`
 
 **Body** (all optional — falls back to stored values if omitted)
 ```json
-{ "username": "string", "password": "string", "baseUrl": "string" }
+{ "username": "string", "password": "string" }
 ```
 
 **Response** — `TestResult`
