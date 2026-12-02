@@ -208,6 +208,15 @@ Chaptarr and Audiobookshelf server tests also use their saved URLs.
 { "ok": true, "message": "Grimmory server is reachable" }
 ```
 
+### `POST /api/settings/chaptarr/test`
+
+Tests the saved Chaptarr connection. Send `{}` to test with the saved key, or
+send `apiKey` and `expectedBaseUrl` to test a new key. You can also send
+`expectedBaseUrl` with the saved key to verify the destination. Use the exact
+URL from the saved settings response. If it has changed, the server returns
+`409` without contacting Chaptarr. The server always uses the saved URL as
+the destination.
+
 ### `GET /api/settings/jobs`
 
 Returns the current state of all registered background jobs.

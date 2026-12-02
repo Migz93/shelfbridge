@@ -425,6 +425,7 @@ function ChaptarrTab({ settings, onSave }: { settings: AppSettings; onSave: () =
     setTesting(true); setTestResult(null);
     try {
       const result = await apiPost<TestResult>("/api/settings/chaptarr/test", {
+        expectedBaseUrl: settings.chaptarr.baseUrl,
         ...(form.apiKey.trim() ? { apiKey: form.apiKey } : {})
       });
       setTestResult(result);

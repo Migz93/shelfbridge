@@ -141,8 +141,12 @@ router.post("/chaptarr/test", async (req, res) => {
     res.status(400).json(validationErrorResponse(parsed.error));
     return;
   }
-  const { apiKey } = parsed.data;
+  const { apiKey, expectedBaseUrl } = parsed.data;
   const url = getSetting("chaptarr.baseUrl", "");
+  if (expectedBaseUrl !== undefined && expectedBaseUrl !== url) {
+    res.status(409).json({ formErrors: ["The saved Chaptarr URL changed. Reload settings before testing."] });
+    return;
+  }
   const key = apiKey?.trim() ? apiKey : getSetting(CHAPTARR_API_KEY, "");
   if (!url || !key) {
     res.json({ ok: false, message: "Base URL and API key are required" });

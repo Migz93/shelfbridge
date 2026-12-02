@@ -64,7 +64,11 @@ export const syncRunSchema = z.object({
 export const integrationTestSchema = z.object({}).strict();
 
 export const chaptarrTestSchema = integrationTestSchema.extend({
-  apiKey: z.string().optional()
+  apiKey: z.string().optional(),
+  expectedBaseUrl: z.string().min(1).optional()
+}).refine(({ apiKey, expectedBaseUrl }) => !apiKey?.trim() || expectedBaseUrl !== undefined, {
+  path: ["expectedBaseUrl"],
+  message: "The expected saved Chaptarr URL is required when testing a new API key"
 });
 
 export const profileGrimmoryTestSchema = z.object({
