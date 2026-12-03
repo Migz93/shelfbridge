@@ -51,6 +51,22 @@ async function withServer(
 test("Grimmory connection tests return only the connection result", async () => {
   const profileId = seedProfile(db);
   await withServer(async (baseUrl) => {
+    const profileUrl = `${baseUrl}/api/profiles/${profileId}`;
+    const headers = { "Content-Type": "application/json" };
+    const saved = await fetch(profileUrl, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ grimmory: { baseUrl } })
+    });
+    assert.equal(saved.status, 200);
+
+    const unsaved = await fetch(`${profileUrl}/test/grimmory`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ baseUrl, username: "test-user", password: "test-password" })
+    });
+    assert.equal(unsaved.status, 400);
+
     for (const [username, expected] of [
       ["test-user", { ok: true, message: "Logged in as test-user" }],
       ["invalid-json", { ok: false, message: "Could not complete Grimmory login" }]
@@ -58,7 +74,7 @@ test("Grimmory connection tests return only the connection result", async () => 
       const response = await fetch(`${baseUrl}/api/profiles/${profileId}/test/grimmory`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ baseUrl, username, password: "test-password" })
+        body: JSON.stringify({ username, password: "test-password" })
       });
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), expected);
@@ -174,10 +190,26 @@ test("saved integration credentials stay encrypted and work through connection r
     assert.equal(authByPath.get("/api/me"), `Bearer ${secrets.audiobookshelf}`);
     assert.equal((await request("/api/settings/chaptarr/test", "POST", {})).ok, true);
     assert.equal(authByPath.get("/api/v1/system/status"), secrets.chaptarr);
-    assert.deepEqual(await request("/api/settings/chaptarr/test", "POST", { apiKey: secrets.unsaved }), {
-      ok: false, message: "Chaptarr /api/v1/system/status → HTTP 401"
-    });
+    assert.deepEqual(await request("/api/settings/chaptarr/test", "POST", {
+      expectedBaseUrl: upstream, apiKey: secrets.unsaved
+    }), { ok: false, message: "Chaptarr /api/v1/system/status → HTTP 401" });
     assert.equal(authByPath.get("/api/v1/system/status"), secrets.unsaved);
+
+    authByPath.delete("/api/v1/system/status");
+    await request("/api/settings", "PATCH", { chaptarr: { baseUrl: "https://new-integration.example" } });
+    for (const [body, status] of [
+      [{ apiKey: secrets.unsaved }, 400],
+      [{ expectedBaseUrl: upstream, apiKey: secrets.unsaved }, 409],
+      [{ expectedBaseUrl: upstream }, 409]
+    ] as const) {
+      const response = await fetch(baseUrl + "/api/settings/chaptarr/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      assert.equal(response.status, status);
+    }
+    assert.equal(authByPath.has("/api/v1/system/status"), false);
 
     const previous = grimmory.get(profileId);
     await request(profile, "PATCH", { displayName: "Renamed profile" });

@@ -270,6 +270,7 @@ function GrimmoryTab({ settings, onSave }: { settings: AppSettings; onSave: () =
   const isEmpty = !form.baseUrl.trim();
 
   async function save() {
+    setTestResult(null);
     setSaving(true); setError(null); setSuccess(false);
     try {
       await apiPatch("/api/settings", { grimmory: form });
@@ -280,10 +281,12 @@ function GrimmoryTab({ settings, onSave }: { settings: AppSettings; onSave: () =
     finally { setSaving(false); }
   }
 
+  const urlChanged = form.baseUrl !== settings.grimmory.baseUrl;
+
   async function test() {
     setTesting(true); setTestResult(null);
     try {
-      const result = await apiPost<TestResult>("/api/settings/grimmory/test", { baseUrl: form.baseUrl });
+      const result = await apiPost<TestResult>("/api/settings/grimmory/test", {});
       setTestResult(result);
     } catch (e) { setTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) }); }
     finally { setTesting(false); }
@@ -313,13 +316,14 @@ function GrimmoryTab({ settings, onSave }: { settings: AppSettings; onSave: () =
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-outline-variant/15">
           <div className="flex items-center gap-3 flex-wrap">
             <button
-              disabled={testing || !form.baseUrl}
+              disabled={testing || saving || urlChanged || !form.baseUrl.trim()}
               onClick={() => void test()}
               className="bg-background-container-high hover:bg-background-bright disabled:opacity-50 text-on-surface text-sm font-medium rounded-xl px-4 py-2 transition-colors border border-outline-variant/20"
             >
               {testing ? "Testing..." : "Test Server"}
             </button>
-            {testResult && (
+            {urlChanged && <span className="text-xs text-on-surface-variant">Save the base URL before testing.</span>}
+            {!urlChanged && testResult && (
               <span className={`text-xs font-medium ${testResult.ok ? "text-success" : "text-error"}`}>
                 {testResult.message}
               </span>
@@ -394,6 +398,7 @@ function ChaptarrTab({ settings, onSave }: { settings: AppSettings; onSave: () =
   }, [settings]);
 
   async function save() {
+    setTestResult(null);
     setSaving(true); setSaveError(null); setSuccess(false);
     try {
       await apiPatch("/api/settings", {
@@ -414,11 +419,13 @@ function ChaptarrTab({ settings, onSave }: { settings: AppSettings; onSave: () =
     finally { setSaving(false); }
   }
 
+  const urlChanged = form.baseUrl !== settings.chaptarr.baseUrl;
+
   async function test() {
     setTesting(true); setTestResult(null);
     try {
       const result = await apiPost<TestResult>("/api/settings/chaptarr/test", {
-        baseUrl: form.baseUrl,
+        expectedBaseUrl: settings.chaptarr.baseUrl,
         ...(form.apiKey.trim() ? { apiKey: form.apiKey } : {})
       });
       setTestResult(result);
@@ -455,13 +462,14 @@ function ChaptarrTab({ settings, onSave }: { settings: AppSettings; onSave: () =
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-outline-variant/15 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
             <button
-              disabled={testing || !isConfigured}
+              disabled={testing || saving || urlChanged || !isConfigured}
               onClick={() => void test()}
               className="bg-background-container-high hover:bg-background-bright disabled:opacity-50 text-on-surface text-sm font-medium rounded-xl px-4 py-2 transition-colors border border-outline-variant/20"
             >
               {testing ? "Testing..." : "Test Connection"}
             </button>
-            {testResult && (
+            {urlChanged && <span className="text-xs text-on-surface-variant">Save the base URL before testing.</span>}
+            {!urlChanged && testResult && (
               <span className={`text-xs font-medium ${testResult.ok ? "text-success" : "text-error"}`}>
                 {testResult.message}
               </span>
@@ -490,6 +498,7 @@ function AudiobookshelfTab({ settings, onSave }: { settings: AppSettings; onSave
   }, [settings]);
 
   async function save() {
+    setTestResult(null);
     setSaving(true); setSaveError(null); setSuccess(false);
     try {
       await apiPatch("/api/settings", { audiobookshelf: { baseUrl: form.baseUrl, addMenuLink: form.addMenuLink } });
@@ -500,10 +509,12 @@ function AudiobookshelfTab({ settings, onSave }: { settings: AppSettings; onSave
     finally { setSaving(false); }
   }
 
+  const urlChanged = form.baseUrl !== settings.audiobookshelf.baseUrl;
+
   async function test() {
     setTesting(true); setTestResult(null);
     try {
-      const result = await apiPost<TestResult>("/api/settings/audiobookshelf/test", { baseUrl: form.baseUrl });
+      const result = await apiPost<TestResult>("/api/settings/audiobookshelf/test", {});
       setTestResult(result);
     } catch (e) { setTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) }); }
     finally { setTesting(false); }
@@ -528,13 +539,14 @@ function AudiobookshelfTab({ settings, onSave }: { settings: AppSettings; onSave
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-outline-variant/15 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
             <button
-              disabled={testing || !form.baseUrl.trim()}
+              disabled={testing || saving || urlChanged || !form.baseUrl.trim()}
               onClick={() => void test()}
               className="bg-background-container-high hover:bg-background-bright disabled:opacity-50 text-on-surface text-sm font-medium rounded-xl px-4 py-2 transition-colors border border-outline-variant/20"
             >
               {testing ? "Testing..." : "Test Server"}
             </button>
-            {testResult && (
+            {urlChanged && <span className="text-xs text-on-surface-variant">Save the base URL before testing.</span>}
+            {!urlChanged && testResult && (
               <span className={`text-xs font-medium ${testResult.ok ? "text-success" : "text-error"}`}>
                 {testResult.message}
               </span>

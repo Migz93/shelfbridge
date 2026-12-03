@@ -672,8 +672,7 @@ router.post("/:id/list-mappings", (req, res) => {
 });
 
 // POST /api/profiles/:id/test/grimmory
-// Accepts optional { username, password, baseUrl } in body — uses those directly
-// so the UI can test unsaved form values without a save-first round trip.
+// Test credentials may be unsaved. The destination is always from saved settings.
 router.post("/:id/test/grimmory", async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) { res.status(400).json({ error: "Invalid profile id" }); return; }
@@ -685,7 +684,7 @@ router.post("/:id/test/grimmory", async (req, res) => {
 
   const stored = db.prepare("SELECT * FROM grimmory_connections WHERE profile_id = ?").get(id) as DbGrimmory | undefined;
 
-  const baseUrl = body.baseUrl?.trim() || stored?.base_url || getSetting("grimmory.baseUrl", "");
+  const baseUrl = stored?.base_url?.trim() || getSetting("grimmory.baseUrl", "");
   const username = body.username?.trim() || stored?.username || "";
   const password = body.password || decryptCredential(db, "grimmory.password", id, stored?.password ?? "");
 

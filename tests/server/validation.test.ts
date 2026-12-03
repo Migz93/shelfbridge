@@ -44,9 +44,6 @@ test("URL schemas return canonical URLs while preserving blank integration URLs"
     { grimmory: { baseUrl: "https://integration.example.test/path" } }
   );
   assert.deepEqual(profilePatchSchema.parse({ grimmory: { baseUrl: "" } }), { grimmory: { baseUrl: "" } });
-  assert.deepEqual(integrationTestSchema.parse({ baseUrl: "HTTPS://Integration.Example.Test:443/path" }), {
-    baseUrl: "https://integration.example.test/path"
-  });
 });
 
 test("manual sync requires a positive integer profile id", () => {
@@ -67,12 +64,10 @@ test("profile requests reject malformed connections and sync settings", () => {
 });
 
 test("connection tests, jobs, and book actions reject malformed request bodies", () => {
-  assert.equal(integrationTestSchema.safeParse({ baseUrl: 42 }).success, false);
-  assert.deepEqual(integrationTestSchema.parse({ baseUrl: " " }), { baseUrl: undefined });
-  assert.equal(integrationTestSchema.safeParse({ baseUrl: "ftp://integration.example.test" }).success, false);
-  assert.equal(integrationTestSchema.safeParse({ baseUrl: "https://user:pass@integration.example.test" }).success, false);
+  assert.equal(integrationTestSchema.safeParse({ baseUrl: "https://integration.example.test" }).success, false);
+  assert.deepEqual(integrationTestSchema.parse({}), {});
   assert.equal(profileGrimmoryTestSchema.safeParse({ username: true }).success, false);
-  assert.deepEqual(profileGrimmoryTestSchema.parse({ baseUrl: "" }), { baseUrl: undefined });
+  assert.equal(profileGrimmoryTestSchema.safeParse({ baseUrl: "https://integration.example.test" }).success, false);
   assert.equal(jobIntervalSchema.safeParse({ intervalMinutes: 1.5 }).success, false);
   assert.equal(jobIntervalSchema.safeParse({ intervalMinutes: -1 }).success, false);
   assert.equal(jobIntervalSchema.safeParse({ intervalMinutes: 0 }).success, true);
