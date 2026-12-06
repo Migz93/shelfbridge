@@ -772,8 +772,9 @@ Keep the separate `Live recovery` entry according to
 Before stopping or removing the live container, write a separate
 `Live recovery` entry in private task storage.
 Record the live name, prior and candidate image IDs, deployment method, and
-any available source revision or GHCR digest for the prior image. Record
-non-secret settings and reference existing secure sources for credentials.
+any available source revision and digest-pinned GHCR reference for the prior
+image. Record non-secret settings and reference existing secure sources for
+credentials.
 
 Before replacement, assess pending database migrations and whether the prior
 image can use the resulting schema. Record that assessment and the owner's
@@ -801,11 +802,12 @@ usable recovery path is established. Restoring data requires owner approval.
 
 Before stopping live, verify that the recorded settings and secure sources can
 recreate the service. Verify and record a compatible rollback source. For a
-published GHCR image, record its digest and source revision. For a local
-rebuild, record the exact known-good commit, ensure it remains reachable from
-a durable Git ref, and verify that the required build inputs are available for
-the deployment platform. If neither path is usable, stop and resolve the gap
-before replacement. Roll back by pulling the recorded GHCR digest or
+published GHCR image, record its full digest-pinned reference
+(`ghcr.io/owner/image@sha256:...`) and source revision. For a local rebuild,
+record the exact known-good commit, ensure it remains reachable from a durable
+Git ref, and verify that the required build inputs are available for the
+deployment platform. If neither path is usable, stop and resolve the gap
+before replacement. Roll back by pulling the recorded GHCR image reference or
 rebuilding from the recorded commit. Do not create rollback tags or retain
 local images or stopped containers solely for rollback.
 

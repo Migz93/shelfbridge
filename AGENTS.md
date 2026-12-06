@@ -140,9 +140,9 @@ Follow the project's teardown timing, active-job checks and deployment gates.
 3. Stop and remove task-owned disposable containers, then remove unused task-owned disposable volumes and superseded candidate, test and generated devcontainer images. Remove images by exact recorded tag or ID without forcing removal. Preserve resources needed for pending work and keep live images, persistent data and explicitly retained volumes.
 4. After live replacement and its recovery path are verified, retain the private
    recovery record and remove unused superseded task-owned image references.
-   Use the recorded GHCR digest or Git commit for rollback. Do not create
-   rollback tags or keep local images or stopped containers solely for
-   rollback. Existing retained resources still require owner release and
+   Use the recorded GHCR image reference or Git commit for rollback. Do not
+   create rollback tags or keep local images or stopped containers solely
+   for rollback. Existing retained resources still require owner release and
    concurrent-use checks before removal.
 5. Run `docker buildx du --builder <name>` to check cache usage and reclaimable space for the selected builder. Reclaim isolated task cache only after confirming the builder is task-owned and idle. Manage shared cache separately under a builder-scoped maintenance policy with age or size limits and an active-build check. Keep host-wide pruning out of task closeout.
 6. Verify removals and record retained or deferred resources and the reason in the private task handoff.
