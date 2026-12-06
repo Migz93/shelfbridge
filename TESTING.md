@@ -803,13 +803,13 @@ usable recovery path is established. Restoring data requires owner approval.
 Before stopping live, verify that the recorded settings and secure sources can
 recreate the service. Verify and record a compatible rollback source. For a
 published GHCR image, record its full digest-pinned reference
-(`ghcr.io/owner/image@sha256:...`) and source revision. For a local rebuild,
-record the exact known-good commit, ensure it remains reachable from a durable
-Git ref, and verify that the required build inputs are available for the
-deployment platform. If neither path is usable, stop and resolve the gap
-before replacement. Roll back by pulling the recorded GHCR image reference or
-rebuilding from the recorded commit. Build inputs can change independently of
-Git, so a rebuild can produce a different image. Verify compatibility with the
+(`ghcr.io/owner/image@sha256:...`). Record the source revision when available.
+For a local rebuild, record the exact known-good commit, ensure it remains
+reachable from a durable Git ref, and verify that the required build inputs
+are available for the deployment platform. If neither path is usable, stop
+and resolve the gap before replacement. Roll back by pulling the recorded GHCR
+image reference or rebuilding from the recorded commit. Build inputs can change
+independently of Git, so a rebuild can produce a different image. Verify compatibility with the
 intended data state and smoke-test the exact rebuilt image with disposable
 storage before using it for live recovery. Do not create rollback tags or
 retain local images or stopped containers solely for rollback.
