@@ -772,8 +772,9 @@ Keep the separate `Live recovery` entry according to
 Before stopping or removing the live container, write a separate
 `Live recovery` entry in private task storage.
 Record the live name, prior and candidate image IDs, deployment method, and
-the prior image's source revision or registry reference when available. Record
-non-secret settings and reference existing secure sources for credentials.
+any available source revision and digest-pinned GHCR reference for the prior
+image. Record non-secret settings and reference existing secure sources for
+credentials.
 
 Before replacement, assess pending database migrations and whether the prior
 image can use the resulting schema. Record that assessment and the owner's
@@ -799,8 +800,19 @@ usable recovery path is established. Restoring data requires owner approval.
   working directory, active profiles, any environment file paths, and
   runtime overrides.
 
-Before stopping live, verify the record and its secure sources can recreate
-the service and the recorded prior image ID resolves locally. Verify a usable recovery image source before stopping live. Use a verified immutable registry reference or rebuild path. If the prior image is available only locally, protect its exact ID with a recorded temporary container. Create it without live mounts and leave it stopped. After replacement passes verification and an alternative recovery path is confirmed, remove that container and its disposable storage before cleaning up the image. Get the owner's direction if the temporary container is protecting the only usable recovery image.
+Before stopping live, verify that the recorded settings and secure sources can
+recreate the service. Verify and record a compatible rollback source. For a
+published GHCR image, record its full digest-pinned reference
+(`ghcr.io/owner/image@sha256:...`). Record the source revision when available.
+For a local rebuild, record the exact known-good commit, ensure it remains
+reachable from a durable Git ref, and verify that the required build inputs
+are available for the deployment platform. If neither path is usable, stop
+and resolve the gap before replacement. Roll back by pulling the recorded GHCR
+image reference or rebuilding from the recorded commit. Build inputs can change
+independently of Git, so a rebuild can produce a different image. Verify compatibility with the
+intended data state and smoke-test the exact rebuilt image with disposable
+storage before using it for live recovery. Do not create rollback tags or
+retain local images or stopped containers solely for rollback.
 
 Record the expected deployment labels from the live container and any owner-approved changes. Follow the local runbook for host backup integration.
 
@@ -834,11 +846,10 @@ compatible image or backup for any approved recovery. For Compose, update the
 deployment-local image override and use the recorded files and project settings.
 Repeat the health and label checks after recovery.
 
-Before removing a superseded image, confirm the private record identifies a usable recovery path. Verify that a compatible image can be retrieved or rebuilt and, if required, that a compatible data backup is available. If the superseded image is the only usable fallback, defer removal and ask the owner how to proceed.
-
-Once the replacement passes verification, remove unused superseded task-owned
-image references according to [Docker cleanup at task closeout](AGENTS.md#docker-cleanup-at-task-closeout).
-Keep the recovery record in private storage.
+After replacement passes verification, keep the private recovery record and
+confirm the recorded rollback source and any required compatible data backup
+are still available before removing unused superseded task-owned image
+references. Follow [Docker cleanup at task closeout](AGENTS.md#docker-cleanup-at-task-closeout).
 
 Check configured behaviour separately from disposable startup. When relevant,
 verify that the dashboard and Settings load, that unauthenticated routes return

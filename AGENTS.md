@@ -138,7 +138,12 @@ Follow the project's teardown timing, active-job checks and deployment gates.
 1. Record exact container names and IDs, image tags and IDs, volume names and any isolated builder name in the private task record as resources are created. Keep host setup in the local runbook.
 2. Before removal, confirm task ownership, inspect mounts and check references from running and stopped containers, builds and concurrent work. A name prefix alone does not establish ownership. Defer cleanup if ownership or use is unclear.
 3. Stop and remove task-owned disposable containers, then remove unused task-owned disposable volumes and superseded candidate, test and generated devcontainer images. Remove images by exact recorded tag or ID without forcing removal. Preserve resources needed for pending work and keep live images, persistent data and explicitly retained volumes.
-4. After live replacement and its recovery path are verified, retain the private recovery record and remove superseded task-owned image references that are unused and no longer needed. Defer removal and get the owner's direction if the superseded image is the only usable fallback. Create a recovery tag only when the owner requests image retention. Keep any explicitly retained recovery images until the owner releases them.
+4. After live replacement and its recovery path are verified, retain the private
+   recovery record and remove unused superseded task-owned image references.
+   Use the recorded GHCR image reference or Git commit for rollback. Do not
+   create rollback tags or keep local images or stopped containers solely
+   for rollback. Existing retained resources still require owner release and
+   concurrent-use checks before removal.
 5. Run `docker buildx du --builder <name>` to check cache usage and reclaimable space for the selected builder. Reclaim isolated task cache only after confirming the builder is task-owned and idle. Manage shared cache separately under a builder-scoped maintenance policy with age or size limits and an active-build check. Keep host-wide pruning out of task closeout.
 6. Verify removals and record retained or deferred resources and the reason in the private task handoff.
 
