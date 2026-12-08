@@ -40,8 +40,11 @@ ARG COMMIT_SHA=local
 ENV BUILD_CHANNEL=$BUILD_CHANNEL
 ENV COMMIT_SHA=$COMMIT_SHA
 # Require Debian's zlib and zstd fixes (CVE-2026-85091, CVE-2026-76844, CVE-2026-124851).
+# Require Debian's OpenSSL fixes (CVE-2026-107494, CVE-2026-124709).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends gosu python3 tzdata zlib1g libzstd1 chromium fonts-liberation xvfb xauth \
+  && apt-get install -y --no-install-recommends gosu python3 tzdata zlib1g libzstd1 libssl3t64 openssl-provider-legacy chromium fonts-liberation xvfb xauth \
+  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" ge "3.5.10-1~deb13u1" \
+  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' openssl-provider-legacy)" ge "3.5.10-1~deb13u1" \
   && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge "1.5.7+dfsg-1+deb13u1" \
   && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge "1:1.3.dfsg+really1.3.1-1+deb13u1" \
   && rm -rf /var/lib/apt/lists/*
