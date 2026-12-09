@@ -87,10 +87,9 @@ distributions) blocks creating such a link without access to the target.
 
 ## Base Image Pinning
 
-The `Dockerfile` pins `node:22-trixie-slim` by digest so a rebuild can't
-silently pull a different toolchain under the same tag. Bumping it is a
-deliberate step — resolve the new digest and replace it in all four `FROM`
-lines:
+All stages inherit the same `base` stage, which pins `node:22-trixie-slim`
+by digest and applies the Debian glibc security update. To refresh the Node
+image, resolve the new digest and update the base stage's `FROM` line:
 
 ```bash
 docker buildx imagetools inspect node:22-trixie-slim

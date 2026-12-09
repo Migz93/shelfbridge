@@ -1,7 +1,14 @@
-# Base image pinned by digest so a rebuild can't silently pull a different
-# toolchain under the same tag. Bump deliberately: resolve the new digest with
-# `docker buildx imagetools inspect node:22-trixie-slim` and replace all four.
-FROM node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS deps
+# Pin the Node 22 toolchain. Keep the Debian glibc update until the upstream
+# base includes the fix for CVE-2026-136270.
+FROM node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1 AS base
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends --only-upgrade libc6 libc-bin \
+  && for package in libc6 libc-bin; do \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge "2.41-12+deb13u6" || exit 1; \
+  done \
+  && rm -rf /var/lib/apt/lists/*
+
+FROM base AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
 # better-sqlite3 has no install/postinstall script of its own, so npm falls
@@ -14,13 +21,13 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 RUN npm ci
 
-FROM node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS build
+FROM base AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
-FROM node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS production-deps
+FROM base AS production-deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN apt-get update \
@@ -28,7 +35,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 RUN npm ci --omit=dev
 
-FROM node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS runtime
+FROM base AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=9303
