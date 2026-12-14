@@ -116,6 +116,10 @@ both check names in the repository's branch rules.
 - PR titles are semantic and become changelog entries: `feat: add poster
   caching`, `fix: correct sync ordering`, `chore: bump to 1.2.0`
 - One logical change per PR. Split unrelated work.
+- Merge any PR only with owner authorization that covers the merge, including
+  version-only bumps and release PRs. An applicable standing authorization
+  satisfies this requirement. Review clearance and authorization to mark a PR
+  ready are separate from merge authorization.
 - Squash-merge feature, fix, chore, docs, CI, and version-bump PRs into
   `develop` so each PR is one commit in the history.
 - Exception: use a merge commit for an ancestry-reconciliation PR and for every
@@ -123,49 +127,46 @@ both check names in the repository's branch rules.
   squash a release PR. The merge commit preserves `develop` ancestry on `main`,
   avoiding overlapping, non-identical history and future release conflicts.
 - Delete the branch after merging an ordinary work PR.
-- PRs are opened as drafts (`gh pr create --draft`). Mark ready for review only
-  once the changeset is actually finished — no more fix commits expected — via
-  `gh pr ready`. This includes staying in draft through any post-open fix
-  cycle: if CodeRabbit's own automated PR review (or anything else) surfaces
-  something after the PR is opened, fix it, push, and only call `gh pr ready`
-  once nothing further is pending. If a PR was already marked ready and then
-  needs more fixes, convert it back to draft (`gh pr ready --undo`) before
-  pushing the fix, so the follow-up commit doesn't trigger another automatic
-  review.
+- Open PRs as drafts (`gh pr create --draft`) with owner authorization. For an
+  ordinary work PR, the owner triggers the separate CodeRabbit PR bot review
+  once the draft opens. Stay in draft through any post-open fixes and
+  revalidation. If a ready PR needs another fix, convert it back to draft
+  (`gh pr ready --undo`) before pushing the fix to suppress another automatic
+  review for the follow-up commit. Mark it ready (`gh pr ready`) after
+  the applicable checks and review gates clear and the owner authorizes it.
 
 ---
 
 ## Independent Review and Draft PR Gate
 
 Follow the [review gate](../AGENTS.md#the-review-gate-mandatory) and
-[cross-AI review loop](../AGENTS.md#the-cross-ai-review) in `AGENTS.md`:
-implement, pass checks, commit, independent full review, fixes/dispositions,
-delta review and a fresh full review until a full pass is clean. Only then
-offer CodeRabbit or let the owner skip it and open the draft PR.
+[independent review loop](../AGENTS.md#the-independent-review) in `AGENTS.md`.
+Implement, pass checks and commit. Start with a full review, then handle
+findings and request a delta review. A clean delta leads to a fresh full
+review. Offer CodeRabbit CLI only after a clean full review.
 
-Use applicable workspace guidance for arranging the independent reviewer;
-repository policy does not require a particular reviewer CLI or manual prompt
-relay. Keep local commands, authentication and session handling in workspace
-instructions. Record review scope and results against exact base/head commits.
+Use workspace guidance to launch a fresh, read-only reviewer separate from the
+implementer. Keep review focused on problems the changeset introduces, exposes
+or makes worse. Record exact base and head commits and review outcomes.
 
-After a clean CodeRabbit result on unchanged reviewed commits, or an explicit
-owner decision to skip or accept it, open the draft PR. CodeRabbit-driven edits
-return to the independent delta/full cycle first. A clean delta, incomplete
-review or stale result never clears the changeset. Version-only bump PRs skip
-this ordinary gate: run required checks and open their draft directly. Bumps
-with logic changes follow the ordinary gate. A `develop` to `main` release PR
-receives the separate release-safety review described in `AGENTS.md`.
+Ask to open a draft PR after the CLI clears or the owner skips or accepts its
+result, unless the owner has already authorized the draft. Edits prompted by
+the CLI or PR bot return through affected checks, delta review and a fresh full
+review. Version-only bump PRs run the required checks and skip this ordinary
+gate. Bumps with logic changes follow the ordinary gate. A `develop` to `main`
+release PR receives the separate release-safety review described in
+`AGENTS.md`.
 
 ---
 
 ## CodeRabbit Review Process
 
-CodeRabbit has three review scopes. Use the two-branch workflow and release
-mechanics described in `AGENTS.md`.
+Use the two-branch workflow and release mechanics described in `AGENTS.md`.
 
 | Review | Purpose | Outcome |
 |---|---|---|
-| Work-branch CLI review | Optional review after clean cross-AI clearance | Clean result or owner-approved skip/acceptance, then draft PR |
+| Work-branch CLI review | Optional review after a clean independent full review | Clean result or owner-approved skip or acceptance before draft PR approval |
+| Work-branch PR bot review | Owner-triggered review on the draft PR | Triage findings and revalidate any fixes before clearing the new head |
 | Periodic CLI review | Broad review of accumulated `develop` changes | Initially triaged recommendations, then owner-approved normal issues and accepted findings |
 | Release PR review | Critical release-safety check | Fix blockers only |
 
@@ -185,11 +186,17 @@ The [two-review target](../AGENTS.md#the-coderabbit-cli-review) applies to each
 changeset; never run a third without the owner's explicit approval. Fix commits
 do not reset the count. After CodeRabbit-driven changes, rerun affected checks
 and obtain a clean independent delta/full cycle before offering another CLI
-review. Do not silently start another CodeRabbit run. Open the draft after a
-clean result or an owner-approved decision to skip or accept it. Automated
-CodeRabbit GitHub PR reviews are separate; a missing or skipped bot review is
-not a clean result. Later valid PR findings return through checks and the
-cross-AI review loop before the new head is cleared.
+review. Ask for draft PR authorization after a clean result or an owner-approved
+skip or acceptance if the draft is not yet authorized.
+
+### Work-Branch PR Bot Review
+
+The owner triggers CodeRabbit's PR bot after the draft opens. A missing or
+skipped bot result provides no review coverage. Triage findings while the PR
+is in draft, then fix in-scope issues and rerun affected checks. Obtain a clean
+independent delta review and a fresh clean full review of the new head before
+clearing it. Follow the existing owner gates for any further CodeRabbit run
+and for marking the PR ready.
 
 ### Periodic CLI Review
 
@@ -242,6 +249,9 @@ directly to `develop`, `main`, or the release PR.
 ---
 
 ## Release Process
+
+Follow the [pull request conventions](#pull-request-conventions) throughout
+the release, including merge authorization for both PRs.
 
 When the user says it's time to release:
 

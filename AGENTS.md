@@ -66,7 +66,8 @@ For implementation work, check the branch, dirty state and concurrent use,
 then start the app's devcontainer using the commands in `LOCAL.md` when present.
 Edit source, install dependencies, and run application checks and tests inside
 the devcontainer as its development user. Run authenticated Git operations
-and CodeRabbit outside the devcontainer from the checkout you are working in.
+and CodeRabbit from the host checkout. Arrange the independent review through
+applicable workspace instructions.
 Run Docker builds and container management on the intended Docker host.
 
 Before deployment work, identify the deployment host from `LOCAL.md` or the
@@ -151,7 +152,9 @@ Follow the project's teardown timing, active-job checks and deployment gates.
 
 The gates below are mandatory and apply on every piece of work. The mechanical
 detail — PR body format, `gh` commands, release steps, security findings —
-lives in [docs/workflow.md](docs/workflow.md).
+lives in [docs/workflow.md](docs/workflow.md). Follow the
+[pull request authorization rules](docs/workflow.md#pull-request-conventions)
+for every PR, including version-only bumps and release PRs.
 
 ### Before Starting Any Work — Branch Check (Mandatory)
 
@@ -188,13 +191,13 @@ type/branch-name branch → PR into develop → develop → chore/bump-version �
      `chore/short-description`, `ci/short-description`, `docs/short-description`
 2. **Do the work** on that branch. Commit as many times as needed.
 3. **Complete the review gate.** Pass the required checks and complete the
-   independent cross-AI review first. Once a full pass is clean, offer the
+   independent review first. Once a full pass is clean, offer the
    optional CodeRabbit review as described in "The Review Gate" below.
-4. **Open a PR** from that branch into `develop`. This is what feeds the release
-   notes — the PR title becomes the changelog entry. Use a semantic title
-   (`feat:`, `fix:`, `chore:`, etc.). Open it as a draft; see
-   [docs/workflow.md](docs/workflow.md)'s Pull Request Conventions for when to
-   mark it ready for review.
+4. **Request approval to open a draft PR** into `develop`, unless the owner
+   already authorized it. Use a semantic title (`feat:`, `fix:`, `chore:`, etc.)
+   because the title becomes the changelog entry. Follow the
+   [pull request conventions](docs/workflow.md#pull-request-conventions) for
+   the PR bot review and moving the draft to ready.
 5. **Merge an ordinary work PR** into `develop` with a squash merge
    (`gh pr merge --squash --delete-branch`). Delete the branch after merging.
    Use a merge commit for ancestry-reconciliation PRs; do not delete their
@@ -202,14 +205,14 @@ type/branch-name branch → PR into develop → develop → chore/bump-version �
 6. **Repeat** steps 1–5 for each piece of work. `develop` accumulates all the
    merged PRs.
 7. **When ready to release**, create a `chore/bump-version-X.Y.Z` branch from
-   `develop`, bump the version files, open a PR into `develop`, and squash-merge
-   it. A version-only bump skips the review gate; a bump with logic changes
-   follows the ordinary gate. See the explicit exception below.
+   `develop`, bump the version files, and open a PR into `develop`. Squash-merge
+   it when the owner has authorized the merge. A version-only bump skips the
+   ordinary review gate. A bump with logic changes follows it.
 8. **Open a draft PR** from `develop` into `main`, then take it through the
    narrow [Release PR Review](#release-pr-review). Mark it ready only once
    release-safety blockers are resolved or accepted and no further fixes are
-   pending. Merge it with a merge commit (`gh pr merge --merge`),
-   never a squash merge. This preserves `develop` ancestry on `main` and avoids
+   pending. When the owner has authorized the merge, use a merge commit
+   (`gh pr merge --merge`). This preserves `develop` ancestry on `main` and avoids
    future release conflicts. This triggers the release-drafter to generate
    release notes from all the PR titles since the last release.
 9. **Tag the resulting release merge commit on `main`** with `vX.Y.Z` and push
@@ -222,65 +225,66 @@ type/branch-name branch → PR into develop → develop → chore/bump-version �
 ### The Review Gate (Mandatory)
 
 Implement and validate the work on its task branch, commit the intended changes,
-and complete the independent cross-AI review before offering CodeRabbit. Follow
+and complete the independent review before offering CodeRabbit. Follow
 applicable workspace instructions to arrange the reviewer. If those instructions
 authorize automated review, use it without requiring manual prompt relaying.
 The repository defines the review sequence; local CLI orchestration, account
 setup and session handling belong in workspace instructions or ignored local
 documentation.
 
-Once a full cross-AI pass is clean, offer these choices:
-
-> 1. Run a CodeRabbit CLI review
-> 2. Skip CodeRabbit and open the draft PR
-
-CodeRabbit is optional. An explicit owner instruction to run or skip it already
-supplies that choice; do not ask again for the same step. After a clean
-CodeRabbit result on unchanged cross-reviewed commits, or an explicit owner
-decision to skip or accept the CodeRabbit result, open the PR as a draft.
-Review clearance does not authorize marking it ready or merging it.
+Once a fresh full independent review is clean, offer CodeRabbit CLI or an
+owner-approved skip. An explicit owner instruction to run or skip it already
+supplies that choice. After a clean CLI result on the same revisions or an
+explicit owner decision to skip or accept the result, ask to open the draft
+PR unless it is already authorized. The owner triggers the separate CodeRabbit
+PR bot review after the draft opens. Keep the PR in draft through any fixes.
+Mark it ready only after its gates pass and the owner authorizes that step.
+Follow the [pull request authorization rules](docs/workflow.md#pull-request-conventions)
+before merging.
 
 **This gate applies to:** ordinary work-branch PRs, including documentation.
 
-**Version-only bump PRs in step 7 skip this gate:** run the required checks and
-open their draft PR directly, because they only update version values. A bump
-that includes logic changes must follow the ordinary work-branch review gate.
+**Version-only bump PRs in step 7 skip this gate:** run the required checks
+before opening their draft PR with authorization. A bump that includes logic
+changes follows the ordinary work-branch review gate.
 
 The `develop` to `main` release PR follows the separate
 [Release PR Review](#release-pr-review) after it is opened as a draft.
 
 #### Ordering rules
 
-- Cross-AI review comes first. Use CodeRabbit sparingly after a clean full pass.
-- Code or documentation edits made after CodeRabbit return to the cross-AI
-  fix/delta/full cycle, which must reach a clean full pass again before another
-  CodeRabbit review is offered.
-- After a CodeRabbit run, report its outcome and run count. If edits were
-  needed, finish cross-review and offer another CodeRabbit run or proceeding
-  with an owner-approved disposition; do not silently run another CLI review.
+- Offer CodeRabbit CLI only after a fresh full independent review is clean.
+- Rerun affected checks after edits following either CodeRabbit review.
+  Review focused fixes and dispositions in a delta, then get a fresh clean
+  full review before clearing the new head or offering CodeRabbit again.
+- Report each CodeRabbit CLI outcome and run count. After fixes clear the
+  independent review, offer another CLI review or ask the owner to accept the
+  disposition. Follow the existing limits and authorization rules.
 - Failed, incomplete, rate-limited and stale reviews never count as clean.
   Follow workspace limits and obtain the owner's direction if clearance cannot
   be reached. Do not reset review counts to evade limits.
 
 ---
 
-#### The Cross-AI Review
+#### The Independent Review
 
-The implementer and reviewer must be different people or agents. Use the
-independent reviewer and review mechanism configured by applicable workspace
-instructions or agreed with the project owner. If none is available, arrange
-one with the owner rather than treating self-review as independent review.
+The implementer and reviewer must be different people or agents. Use a fresh,
+read-only reviewer session for each pass through the mechanism configured by
+applicable workspace instructions or agreed with the owner. The organising
+chat chooses the reviewer model for each run when model selection is available.
+The reviewer assesses changes and never edits them or starts another review.
 
-The implementer makes changes; the reviewer assesses the changeset. These
-roles do not require a particular vendor, CLI, host or manual copy-and-paste
-process. Keep those local arrangements outside repository documentation.
+The organising chat may delegate investigation or implementation with clearly
+bounded scope and separate file ownership where needed. It integrates the
+results, runs the required checks and drives the review sequence. Keep the
+reviewer separate from the agents that wrote the changes.
 
 **The review loop** (the implementer drives this state machine — never wait for
 the user to ask "what's next" or "can you do a full review"):
 
 | Last review was... | Result | Next step |
 |---|---|---|
-| Full | Clean | The changeset is cleared — offer CodeRabbit or open the draft PR if the owner already declined it |
+| Full | Clean | The changeset is cleared for CodeRabbit CLI or the draft PR approval step if the owner already declined the CLI review |
 | Full | Findings | Resolve each finding (see below), then request a **delta review** scoped to just the fix/disposition |
 | Delta | Clean | Automatically request a new **full review** from scratch — a clean delta is never the finish line |
 | Delta | Findings | Resolve each finding (see below), then request another **delta review** |
@@ -304,13 +308,14 @@ if it was "Clean." Request a new review: a delta review if only expected fix
 commits were added, a full review if the base itself changed underneath the
 changeset.
 
-**What counts as a finding (and what doesn't):** a finding is something
-incorrect, inconsistent with the rest of the codebase, or likely to mislead a
-future reader. Purely optional suggestions — stylistic preference, an
-alternative phrasing with no material difference, a nice-to-have that doesn't
-fix an actual problem — are not findings. The reviewer should call these out as
-optional explicitly; the implementer can take or leave them freely, and doing
-either does not block a "Clean" result or require a delta review.
+**Review scope.** Start with the task goal and the diff. Findings should be
+actionable problems the change introduces, exposes or makes worse. Read
+surrounding code to verify impact and check callers and tests affected by the
+change. A small nearby correction may be included when it directly supports
+the task and is quick to verify. Briefly report material pre-existing issues
+unrelated to the change for follow-up without blocking clearance. Leave
+optional polish outside the review loop. Any edit included in the changeset
+still needs the applicable checks and review for the new revision.
 
 **Resolving a finding:** "findings" doesn't mean every suggestion must be
 applied as-is. If the implementer agrees, fix it. If the implementer disagrees,
@@ -328,9 +333,8 @@ Manual relay is only needed when the chosen arrangement requires it; do not
 make the owner copy prompts when local automation is available. Record exact
 reviewed revisions and outcomes, keeping host-specific records private.
 
-Push the task branch when the reviewer needs remote access. Open its draft PR
-only after the review gate is satisfied. Pushing a branch does not authorize
-merging it.
+Push the task branch when authorized and needed for remote review. Open its
+draft PR after the review gate and owner authorization.
 
 ---
 
@@ -354,7 +358,7 @@ the `develop` → `main` release PR instead follows the narrow
 When reviewing coordinated changes across Hubarr, Pacearr and Shelfbridge,
 run one CLI review at a time. Move to the next repo after the current review
 has no applicable findings. If a fix is needed, apply it to every affected
-repo and complete the cross-AI delta and full review cycle before resuming
+repo and complete the independent delta and full review cycle before resuming
 the CLI sequence. Review results apply only to their recorded revisions.
 
 **Runs are slow and silent.** A review can take 10–15 minutes with no output —
@@ -372,14 +376,10 @@ Never run a third without an explicit yes. Track the count and state it when
 reporting results. The counter resets when a new changeset or periodic review
 starts.
 
-**After a CodeRabbit review that changed code or documentation**, go back to
-cross-AI review and take it to a clean full pass before offering CodeRabbit
-again. After a clean CodeRabbit result on unchanged reviewed commits, open the
-draft PR; otherwise obtain an owner decision before proceeding without another
-CodeRabbit pass. CodeRabbit is
-the scarce resource — the cross-AI loop should have caught everything cheap
-first, so a CodeRabbit run finding a lot usually means the cross-AI loop was cut
-short.
+After edits prompted by a CodeRabbit review, rerun affected checks and obtain
+a clean independent delta and fresh full review. A clean CLI result on the
+same revisions or an owner-approved skip or acceptance clears the CLI gate.
+Request draft PR approval if it is still needed.
 
 ---
 
@@ -485,7 +485,7 @@ when starting the next implementation task.
 The user will not always use precise git terminology. They may say things like:
 
 - *"that's ready, push it"* — push the task branch, complete any outstanding
-  checks and cross-AI review, then follow the CodeRabbit/draft PR gate
+  checks and independent review, then follow the CodeRabbit/draft PR gate
 - *"commit that to develop"* — this means open a PR into `develop`, not a direct
   commit
 - *"let's get this into develop"* — same as above, open a PR
@@ -558,11 +558,10 @@ gap — a UI test standing in for a logic test proves much less than it appears 
 Actively guide the workflow rather than waiting for perfect instructions:
 
 - When the user starts new work: create a branch from `develop` automatically
-- When the work is complete: run required checks and independent cross-AI
-  review using workspace guidance, then offer CodeRabbit or a draft PR
-- When a review pass finishes: drive the delta/full loop and report the exact
-  reviewed revisions; after CodeRabbit is clean or explicitly skipped/accepted,
-  open the draft PR
+- When implementation is complete, run required checks and independent review
+  using workspace guidance. Offer CodeRabbit CLI after a clean full review.
+- Drive the delta and full review loop, report the exact reviewed revisions and
+  request draft PR approval after the CLI gate if still needed.
 - When the user asks about releasing: confirm whether they mean prep, tag, or
   both
 - When the user asks for a version bump: confirm patch/minor/major if not stated
