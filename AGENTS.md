@@ -235,8 +235,10 @@ owner-approved skip. An explicit owner instruction to run or skip it already
 supplies that choice. After a clean CLI result on the same revisions or an
 explicit owner decision to skip or accept the result, ask to open the draft
 PR unless it is already authorized. The owner triggers the separate CodeRabbit
-PR bot review after the draft opens. Keep the PR in draft through any fixes
-and follow the existing ready and merge gates.
+PR bot review after the draft opens. Keep the PR in draft through any fixes.
+Mark it ready only after its gates pass and the owner authorizes that step.
+Merging requires separate owner authorization that covers the merge, including
+any applicable standing authorization.
 
 **This gate applies to:** ordinary work-branch PRs, including documentation.
 
