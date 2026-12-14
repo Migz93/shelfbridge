@@ -116,6 +116,10 @@ both check names in the repository's branch rules.
 - PR titles are semantic and become changelog entries: `feat: add poster
   caching`, `fix: correct sync ordering`, `chore: bump to 1.2.0`
 - One logical change per PR. Split unrelated work.
+- Merge any PR only with owner authorization that covers the merge, including
+  version-only bumps and release PRs. An applicable standing authorization
+  satisfies this requirement. Review clearance and authorization to mark a PR
+  ready are separate from merge authorization.
 - Squash-merge feature, fix, chore, docs, CI, and version-bump PRs into
   `develop` so each PR is one commit in the history.
 - Exception: use a merge commit for an ancestry-reconciliation PR and for every
@@ -245,6 +249,9 @@ directly to `develop`, `main`, or the release PR.
 ---
 
 ## Release Process
+
+Follow the [pull request conventions](#pull-request-conventions) throughout
+the release, including merge authorization for both PRs.
 
 When the user says it's time to release:
 

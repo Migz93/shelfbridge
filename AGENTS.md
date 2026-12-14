@@ -152,7 +152,9 @@ Follow the project's teardown timing, active-job checks and deployment gates.
 
 The gates below are mandatory and apply on every piece of work. The mechanical
 detail — PR body format, `gh` commands, release steps, security findings —
-lives in [docs/workflow.md](docs/workflow.md).
+lives in [docs/workflow.md](docs/workflow.md). Follow the
+[pull request authorization rules](docs/workflow.md#pull-request-conventions)
+for every PR, including version-only bumps and release PRs.
 
 ### Before Starting Any Work — Branch Check (Mandatory)
 
@@ -203,14 +205,14 @@ type/branch-name branch → PR into develop → develop → chore/bump-version �
 6. **Repeat** steps 1–5 for each piece of work. `develop` accumulates all the
    merged PRs.
 7. **When ready to release**, create a `chore/bump-version-X.Y.Z` branch from
-   `develop`, bump the version files, open a PR into `develop`, and squash-merge
-   it. A version-only bump skips the review gate; a bump with logic changes
-   follows the ordinary gate. See the explicit exception below.
+   `develop`, bump the version files, and open a PR into `develop`. Squash-merge
+   it when the owner has authorized the merge. A version-only bump skips the
+   ordinary review gate. A bump with logic changes follows it.
 8. **Open a draft PR** from `develop` into `main`, then take it through the
    narrow [Release PR Review](#release-pr-review). Mark it ready only once
    release-safety blockers are resolved or accepted and no further fixes are
-   pending. Merge it with a merge commit (`gh pr merge --merge`),
-   never a squash merge. This preserves `develop` ancestry on `main` and avoids
+   pending. When the owner has authorized the merge, use a merge commit
+   (`gh pr merge --merge`). This preserves `develop` ancestry on `main` and avoids
    future release conflicts. This triggers the release-drafter to generate
    release notes from all the PR titles since the last release.
 9. **Tag the resulting release merge commit on `main`** with `vX.Y.Z` and push
@@ -237,8 +239,8 @@ explicit owner decision to skip or accept the result, ask to open the draft
 PR unless it is already authorized. The owner triggers the separate CodeRabbit
 PR bot review after the draft opens. Keep the PR in draft through any fixes.
 Mark it ready only after its gates pass and the owner authorizes that step.
-Merging requires separate owner authorization that covers the merge, including
-any applicable standing authorization.
+Follow the [pull request authorization rules](docs/workflow.md#pull-request-conventions)
+before merging.
 
 **This gate applies to:** ordinary work-branch PRs, including documentation.
 
