@@ -8,6 +8,15 @@ no Jest/Vitest, no mocking library. Tests either exercise a real, isolated SQLit
 database (via `tests/server/test-db.ts`) or run the sync engine with hand-rolled
 fake adapters standing in for Hardcover/Grimmory/Goodreads/Chaptarr HTTP calls.
 
+## Validation Scope
+
+Run the required checks and choose additional coverage for behavior affected
+by the change, including its impact on existing callers and data. See the
+[independent review loop](AGENTS.md#the-independent-review) for review scope
+and clearance. A quick, directly related cleanup can be included when its
+effect is easy to verify. Briefly report unrelated issues for follow-up so
+validation stays focused on the task.
+
 ## Docker Pull Request Checks
 
 | Workflow check | What it checks |
