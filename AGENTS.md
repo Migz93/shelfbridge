@@ -224,23 +224,14 @@ type/branch-name branch → PR into develop → develop → chore/bump-version �
 
 ### The Review Gate (Mandatory)
 
-Implement and validate the work on its task branch, commit the intended changes,
-and complete the independent review before offering CodeRabbit. Follow
-applicable workspace instructions to arrange the reviewer. If those instructions
-authorize automated review, use it without requiring manual prompt relaying.
-The repository defines the review sequence; local CLI orchestration, account
-setup and session handling belong in workspace instructions or ignored local
-documentation.
-
-Once a fresh full independent review is clean, offer CodeRabbit CLI or an
-owner-approved skip. An explicit owner instruction to run or skip it already
-supplies that choice. After a clean CLI result on the same revisions or an
-explicit owner decision to skip or accept the result, ask to open the draft
-PR unless it is already authorized. The owner triggers the separate CodeRabbit
-PR bot review after the draft opens. Keep the PR in draft through any fixes.
-Mark it ready only after its gates pass and the owner authorizes that step.
-Follow the [pull request authorization rules](docs/workflow.md#pull-request-conventions)
-before merging.
+Implement, validate and commit the work on its task branch. Follow the
+workspace independent review process before offering the optional
+CodeRabbit CLI review. After the CLI clears or the owner skips or accepts
+it, obtain any outstanding authorization and open the PR as a draft.
+The owner can use the CodeRabbit checkbox while it is a draft or mark it
+ready to trigger the configured review after applicable pre-ready gates
+pass. Keep owner approval for marking ready and merging. Follow the
+[pull request authorization rules](docs/workflow.md#pull-request-conventions).
 
 **This gate applies to:** ordinary work-branch PRs, including documentation.
 
@@ -251,87 +242,27 @@ changes follows the ordinary work-branch review gate.
 The `develop` to `main` release PR follows the separate
 [Release PR Review](#release-pr-review) after it is opened as a draft.
 
-#### Ordering rules
-
-- Offer CodeRabbit CLI only after a fresh full independent review is clean.
-- Rerun affected checks after edits following either CodeRabbit review.
-  Review focused fixes and dispositions in a delta, then get a fresh clean
-  full review before clearing the new head or offering CodeRabbit again.
-- Report each CodeRabbit CLI outcome and run count. After fixes clear the
-  independent review, offer another CLI review or ask the owner to accept the
-  disposition. Follow the existing limits and authorization rules.
-- Failed, incomplete, rate-limited and stale reviews never count as clean.
-  Follow workspace limits and obtain the owner's direction if clearance cannot
-  be reached. Do not reset review counts to evade limits.
-
----
-
 #### The Independent Review
 
-The implementer and reviewer must be different people or agents. Use a fresh,
-read-only reviewer session for each pass through the mechanism configured by
-applicable workspace instructions or agreed with the owner. The organising
-chat chooses the reviewer model for each run when model selection is available.
-The reviewer assesses changes and never edits them or starts another review.
+Use a read-only reviewer separate from the implementer. Review the task
+branch against the intended base, normally `origin/develop`.
+Follow workspace guidance for independent Codex review. The task budget is
+ten calls for general in-scope findings and ten further calls for critical
+issues or concrete merge blockers. Full, delta, and started failed or
+incomplete attempts count. A new review chain does not reset the task count.
+Fix applicable findings or record their disposition, rerun affected checks,
+and commit any fixes before requesting a delta on the new head.
+Verify fixes, dispositions, and regressions caused by the fixes in a delta.
+Obtain fresh full clearance at the current scope and stop when it clears.
+Clearance applies to the exact base and head. A moved base or rewritten
+history requires fresh full review of the affected change within the budget.
+For equivalent shared changes, review one representative implementation,
+validate each repo, and review material local differences. Record exact
+base/head and coverage per repo in private task records.
 
-The organising chat may delegate investigation or implementation with clearly
-bounded scope and separate file ownership where needed. It integrates the
-results, runs the required checks and drives the review sequence. Keep the
-reviewer separate from the agents that wrote the changes.
-
-**The review loop** (the implementer drives this state machine — never wait for
-the user to ask "what's next" or "can you do a full review"):
-
-| Last review was... | Result | Next step |
-|---|---|---|
-| Full | Clean | The changeset is cleared for CodeRabbit CLI or the draft PR approval step if the owner already declined the CLI review |
-| Full | Findings | Resolve each finding (see below), then request a **delta review** scoped to just the fix/disposition |
-| Delta | Clean | Automatically request a new **full review** from scratch — a clean delta is never the finish line |
-| Delta | Findings | Resolve each finding (see below), then request another **delta review** |
-
-In words: the first review of a changeset is always a full review of the whole
-diff. From there, keep alternating — a delta review after every round of fixes,
-and once a delta review comes back clean, immediately trigger one more full
-review from scratch, offered without being asked, before considering the
-changeset done. Only a **full** review pass coming back clean clears it; a clean
-delta review alone is never sufficient. Keep alternating full ⇄ delta-until-clean
-until a full pass finds nothing new. This catches things a narrow delta view
-misses (e.g. the same unsafe pattern repeated elsewhere in the codebase) while
-keeping most rounds cheap.
-
-**A review result is tied to the exact commit and base it reviewed, not to the
-branch in general.** Always state the commit SHA being reviewed *and* the base
-commit it was diffed against, in both the review request and the response. If
-either moves before the PR is opened — a new commit is pushed, or the base
-shifts because more work merged into `develop` — the prior result is void, even
-if it was "Clean." Request a new review: a delta review if only expected fix
-commits were added, a full review if the base itself changed underneath the
-changeset.
-
-**Review scope.** Start with the task goal and the diff. Findings should be
-actionable problems the change introduces, exposes or makes worse. Read
-surrounding code to verify impact and check callers and tests affected by the
-change. A small nearby correction may be included when it directly supports
-the task and is quick to verify. Briefly report material pre-existing issues
-unrelated to the change for follow-up without blocking clearance. Leave
-optional polish outside the review loop. Any edit included in the changeset
-still needs the applicable checks and review for the new revision.
-
-**Resolving a finding:** "findings" doesn't mean every suggestion must be
-applied as-is. If the implementer agrees, fix it. If the implementer disagrees,
-it should respond to the reviewer with its reasoning and evidence instead of
-silently applying (or silently ignoring) the suggestion. The reviewer
-re-evaluates against that reasoning. If they still disagree after that exchange,
-surface it to the user for a decision — neither agent unilaterally overrides the
-other. Whatever the outcome — a code change or a deliberate no-change — send it
-through the next delta review like any other resolved finding, so the reviewer
-confirms the final state before the next full pass.
-
-**Review coordination:** the implementer tracks review state and proactively
-drives the next delta or full pass using the workspace's review mechanism.
-Manual relay is only needed when the chosen arrangement requires it; do not
-make the owner copy prompts when local automation is available. Record exact
-reviewed revisions and outcomes, keeping host-specific records private.
+Rerun affected checks after fixes prompted by either CodeRabbit stage.
+Consolidate fixes and continue independent review within the same task
+budget. Report any blocker to clearing the reviewed revisions.
 
 Push the task branch when authorized and needed for remote review. Open its
 draft PR after the review gate and owner authorization.
@@ -355,26 +286,12 @@ manual periodic review below is the only broad `develop`-against-`main` CLI revi
 the `develop` → `main` release PR instead follows the narrow
 [Release PR Review](#release-pr-review).
 
-When reviewing coordinated changes across Hubarr, Pacearr and Shelfbridge,
-run one CLI review at a time. Move to the next repo after the current review
-has no applicable findings. If a fix is needed, apply it to every affected
-repo and complete the independent delta and full review cycle before resuming
-the CLI sequence. Review results apply only to their recorded revisions.
-
-**Runs are slow and silent.** A review can take 10–15 minutes with no output —
-it looks stuck, but it's working. Check in every 5 minutes; if nothing has
-happened after 30 minutes, tell the user.
-
-**Budget: aim for two CLI reviews per changeset or manually requested periodic
-review.** This is not a hard cap. After the second review, the agent must stop
-and ask before running another:
-
-> You've used 2 CodeRabbit CLI reviews for this changeset or periodic review.
-> Do you want me to run another, or proceed without one?
-
-Never run a third without an explicit yes. Track the count and state it when
-reporting results. The counter resets when a new changeset or periodic review
-starts.
+For coordinated work, use one authorized CLI review of an equivalent
+shared implementation and cover material repository differences separately.
+Track the count and coverage. Use up to four authorized CLI calls per
+changeset. Reserve the third and fourth for unresolved findings or material
+fixes. Ask before a fifth. Fix commits do not reset the count. Monitor
+slow runs and report a run without progress after 30 minutes.
 
 After edits prompted by a CodeRabbit review, rerun affected checks and obtain
 a clean independent delta and fresh full review. A clean CLI result on the
@@ -396,8 +313,8 @@ shared guidance used as context matches the reviewed head:
 coderabbit review --agent --committed --base origin/main -c AGENTS.md
 ```
 
-The two-review target in [The CodeRabbit CLI Review](#the-coderabbit-cli-review)
-also applies to each periodic review.
+Apply the [CLI budget](#the-coderabbit-cli-review) separately to each
+owner-requested periodic review.
 
 Initially triage the findings and report recommendations to the project owner
 before creating any GitHub issues. Identify important findings, group related

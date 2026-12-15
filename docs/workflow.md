@@ -127,13 +127,12 @@ both check names in the repository's branch rules.
   squash a release PR. The merge commit preserves `develop` ancestry on `main`,
   avoiding overlapping, non-identical history and future release conflicts.
 - Delete the branch after merging an ordinary work PR.
-- Open PRs as drafts (`gh pr create --draft`) with owner authorization. For an
-  ordinary work PR, the owner triggers the separate CodeRabbit PR bot review
-  once the draft opens. Stay in draft through any post-open fixes and
-  revalidation. If a ready PR needs another fix, convert it back to draft
-  (`gh pr ready --undo`) before pushing the fix to suppress another automatic
-  review for the follow-up commit. Mark it ready (`gh pr ready`) after
-  the applicable checks and review gates clear and the owner authorizes it.
+- Open PRs as drafts (`gh pr create --draft`) with owner authorization.
+  The owner can use CodeRabbit's review checkbox while the PR is a draft
+  when available, or mark it ready to trigger the configured review.
+  Mark ready after applicable pre-ready gates pass and with owner
+  authorization. Address applicable bot findings before merging. Keep
+  automatic draft reviews and reruns on pushes off.
 
 ---
 
@@ -141,13 +140,10 @@ both check names in the repository's branch rules.
 
 Follow the [review gate](../AGENTS.md#the-review-gate-mandatory) and
 [independent review loop](../AGENTS.md#the-independent-review) in `AGENTS.md`.
-Implement, pass checks and commit. Start with a full review, then handle
-findings and request a delta review. A clean delta leads to a fresh full
-review. Offer CodeRabbit CLI only after a clean full review.
-
-Use workspace guidance to launch a fresh, read-only reviewer separate from the
-implementer. Keep review focused on problems the changeset introduces, exposes
-or makes worse. Record exact base and head commits and review outcomes.
+Implement, pass checks and commit. Follow the workspace's task-wide 10+10
+budget, delta scope and shared-review coverage rules. Record exact base
+and head commits and per-repo evidence. Offer CodeRabbit CLI after
+independent clearance.
 
 Ask to open a draft PR after the CLI clears or the owner skips or accepts its
 result, unless the owner has already authorized the draft. Edits prompted by
@@ -166,7 +162,7 @@ Use the two-branch workflow and release mechanics described in `AGENTS.md`.
 | Review | Purpose | Outcome |
 |---|---|---|
 | Work-branch CLI review | Optional review after a clean independent full review | Clean result or owner-approved skip or acceptance before draft PR approval |
-| Work-branch PR bot review | Owner-triggered review on the draft PR | Triage findings and revalidate any fixes before clearing the new head |
+| Work-branch PR bot review | Owner-triggered draft or ready PR review | Triage findings and revalidate any fixes before clearing the new head |
 | Periodic CLI review | Broad review of accumulated `develop` changes | Initially triaged recommendations, then owner-approved normal issues and accepted findings |
 | Release PR review | Critical release-safety check | Fix blockers only |
 
@@ -181,22 +177,20 @@ checkout and ensure the explicit context files match the reviewed head:
 coderabbit review --agent --committed --base origin/develop -c AGENTS.md docs/workflow.md
 ```
 
-Record the exact reviewed base/head, findings/dispositions and CLI run count.
-The [two-review target](../AGENTS.md#the-coderabbit-cli-review) applies to each
-changeset; never run a third without the owner's explicit approval. Fix commits
-do not reset the count. After CodeRabbit-driven changes, rerun affected checks
-and obtain a clean independent delta/full cycle before offering another CLI
-review. Ask for draft PR authorization after a clean result or an owner-approved
-skip or acceptance if the draft is not yet authorized.
+Record the exact reviewed base/head, findings, coverage and run count.
+Follow the [CLI budget](../AGENTS.md#the-coderabbit-cli-review) and the
+workspace rules for shared review. After CodeRabbit-driven edits, rerun
+affected checks and obtain independent clearance on the updated change.
+Seek draft PR authorization after a clean result or an owner-approved
+skip or acceptance.
 
 ### Work-Branch PR Bot Review
 
-The owner triggers CodeRabbit's PR bot after the draft opens. A missing or
-skipped bot result provides no review coverage. Triage findings while the PR
-is in draft, then fix in-scope issues and rerun affected checks. Obtain a clean
-independent delta review and a fresh clean full review of the new head before
-clearing it. Follow the existing owner gates for any further CodeRabbit run
-and for marking the PR ready.
+Verify a completed review for the actual PR revision and report any
+skipped, missing, or incomplete coverage. Consolidate applicable findings
+before editing. Rerun affected checks and complete the independent review
+loop for the changed head. Request a further bot pass when material fixes
+or incomplete coverage warrant it and keep owner authorization.
 
 ### Periodic CLI Review
 
@@ -212,8 +206,8 @@ context file matches the reviewed head. Run:
 coderabbit review --agent --committed --base origin/main -c AGENTS.md
 ```
 
-Aim for two CLI reviews for each periodic review; this is not a hard cap, but
-ask the project owner before running a third.
+Apply the [CLI budget](../AGENTS.md#the-coderabbit-cli-review) separately
+to each owner-requested periodic review.
 
 First triage the output for the owner: identify important findings, group
 related findings, recommend which should become normal issues, and call out
