@@ -21,7 +21,7 @@ validation stays focused on the task.
 
 | Workflow check | What it checks |
 |---|---|
-| Docker AMD64 build and startup | Production Docker build, fresh unconfigured startup, container health and HTTP endpoint, SQLite native module, writable `/config`, and non-root app process |
+| Docker AMD64 build and startup | Production Docker build, fresh unconfigured startup, container health and HTTP endpoint, SQLite native module, writable `/config`, non-root app process, graceful stop and restart using the same storage |
 | Docker ARM64 build | Production Docker build under QEMU for `linux/arm64`; startup is not tested |
 
 These run automatically on pull requests without publishing images. Builds need
@@ -331,6 +331,7 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 | Browser egress | Allows the configured HTTPS sign-in and asset hosts and rejects local addresses, unrelated hosts and ports |
 | Browser proxy lifetime | Denies a loopback tunnel and stops accepting connections after browser cleanup |
 | Blocked sign-in navigation | Reports the HTTP error and manual fallback |
+| Shutdown during stalled context creation | Closes the assigned Chromium browser before waiting for stalled setup and rejects the interrupted sign-in. |
 
 ### `tests/server/goodreads-shelves.test.ts` — Signed-in Goodreads shelf snapshots
 
@@ -543,6 +544,12 @@ Rejected saves preserve the revision, and each successful save or clear changes 
 ### `tests/server/bookIdentity.bench.test.ts` — Reconciliation benchmarks
 
 Informational timing at small/medium/large synthetic library sizes (documents reconciliation cost, not a hard pass/fail gate), plus one scaling assertion: a scoped reconcile against a large pre-reconciled catalog completes well under the cost of a full reconcile of that catalog, with a generous margin to avoid flaking on a slow runner.
+
+### `tests/server/shutdown.test.ts` — Graceful shutdown
+
+| Test | What it checks |
+|---|---|
+| Shutdown lifecycle | Active jobs drain, manual and timer rejection is reported, work spawned by failed parallel requests and queued cover-cache tasks drains, new browser sign-ins are blocked, discarded stalled cover responses are released, and signals are idempotent, bounded and close active keep-alive connections. |
 
 ### Known gaps
 

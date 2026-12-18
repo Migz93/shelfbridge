@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import net from "node:net";
 import test from "node:test";
-import { assertGoodreadsPageAvailable } from "../../src/server/sync/goodreads-browser.js";
+import { chromium, type Browser } from "playwright-core";
+import { assertGoodreadsPageAvailable, startGoodreadsSignIn, shutdownGoodreadsBrowser } from "../../src/server/sync/goodreads-browser.js";
 import { isGoodreadsBrowserAuthority, openGoodreadsBrowserProxy } from "../../src/server/security/goodreads-browser-network.js";
 
 test("the Goodreads sign-in browser restricts outbound tunnels to HTTPS login and asset hosts", () => {
@@ -39,4 +40,42 @@ test("a blocked Goodreads navigation reports the HTTP error and manual fallback"
   assert.doesNotThrow(() => assertGoodreadsPageAvailable(200));
   assert.doesNotThrow(() => assertGoodreadsPageAvailable(202));
   assert.throws(() => assertGoodreadsPageAvailable(403), { status: 502, message: /HTTP 403.*manual session setup/ });
+});
+
+test("shutdown closes an assigned browser before waiting for its stalled context creation", async (t) => {
+  let contextStarted!: () => void;
+  const started = new Promise<void>(resolve => { contextStarted = resolve; });
+  let rejectContext!: (error: Error) => void;
+  const context = new Promise<never>((_resolve, reject) => { rejectContext = reject; });
+  void context.catch(() => {});
+  let closed = false;
+  const browser = {
+    once() {},
+    newContext() {
+      contextStarted();
+      return context;
+    },
+    async close() {
+      closed = true;
+      rejectContext(new Error("browser closed"));
+    }
+  };
+  t.mock.method(chromium, "launch", async () => browser as unknown as Browser);
+  const launch = startGoodreadsSignIn("fixture-owner", "fixture-revision");
+  void launch.catch(() => {});
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(() => reject(new Error("Browser shutdown stalled")), 5_000);
+    });
+    await Promise.race([started, deadline]);
+    await Promise.race([shutdownGoodreadsBrowser(), deadline]);
+    assert.equal(closed, true);
+    await assert.rejects(launch, { status: 503 });
+  } finally {
+    clearTimeout(timeout);
+    rejectContext(new Error("test cleanup"));
+    await shutdownGoodreadsBrowser();
+    await launch.catch(() => {});
+  }
 });

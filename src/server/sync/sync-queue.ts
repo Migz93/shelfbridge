@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import type { SyncStatus } from "../../shared/types.js";
 
 // Serialises everything that mutates shared book-identity state (profile
@@ -42,5 +43,5 @@ export function untrackActiveSyncRun(runId: number): void {
 export function runExclusiveOfSyncs<T>(task: () => Promise<T>): Promise<T> {
   const result = queue.then(task);
   queue = result.then(() => undefined, () => undefined);
-  return result;
+  return runtimeWork.track(result);
 }

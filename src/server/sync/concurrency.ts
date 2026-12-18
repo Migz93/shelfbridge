@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 /** Runs work with a fixed maximum number of in-flight promises. */
 export async function mapWithConcurrency<T, R>(
   values: readonly T[],
@@ -17,6 +18,6 @@ export async function mapWithConcurrency<T, R>(
 
   const normalizedConcurrency = Number.isFinite(concurrency) && concurrency > 0 ? Math.floor(concurrency) : 1;
   const workerCount = Math.min(normalizedConcurrency, values.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  await runtimeWork.all(Array.from({ length: workerCount }, () => worker()));
   return results;
 }

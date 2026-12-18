@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import type { TestResult } from "../../shared/types.js";
 import { logger } from "../logger.js";
 import { fetchIntegration } from "../security/outbound.js";
@@ -275,7 +276,7 @@ export async function fetchGrimmoryBooks(baseUrl: string, token: string): Promis
   const detailBatchSize = 10;
   for (let i = 0; i < allBooks.length; i += detailBatchSize) {
     const batch = allBooks.slice(i, i + detailBatchSize);
-    const details = await Promise.all(batch.map((book) => fetchGrimmoryAdminDetail(baseUrl, token, book.id)));
+    const details = await runtimeWork.all(batch.map((book) => fetchGrimmoryAdminDetail(baseUrl, token, book.id)));
     for (let j = 0; j < batch.length; j++) {
       mergeAdminDetail(batch[j]!, details[j] ?? null);
     }

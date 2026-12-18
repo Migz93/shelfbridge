@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import { CredentialStorageError, decryptCredential, encryptCredential, readGoodreadsSessionRevision } from "../security/credentials.js";
 import { Router } from "express";
 import { getDb, getSetting } from "../db/index.js";
@@ -333,7 +334,7 @@ router.post("/", (req, res) => {
 });
 
 // PATCH /api/profiles/:id
-router.patch("/:id", async (req, res) => {
+router.patch("/:id", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) {
     res.status(400).json({ error: "Invalid profile id" });
@@ -513,7 +514,7 @@ router.patch("/:id", async (req, res) => {
     return;
   }
   res.json({ ok: true });
-});
+}));
 
 // DELETE /api/profiles/:id
 router.delete("/:id", (req, res) => {
@@ -531,7 +532,7 @@ router.delete("/:id", (req, res) => {
 });
 
 // GET /api/profiles/:id/hardcover/lists — proxy to Hardcover API
-router.get("/:id/hardcover/lists", async (req, res) => {
+router.get("/:id/hardcover/lists", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const db = getDb();
   const id = parseInt(req.params["id"] ?? "0", 10);
   const hc = db.prepare("SELECT api_token FROM hardcover_connections WHERE profile_id = ?").get(id) as { api_token: string } | undefined;
@@ -543,10 +544,10 @@ router.get("/:id/hardcover/lists", async (req, res) => {
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
   }
-});
+}));
 
 // GET /api/profiles/:id/goodreads/shelves — scrape user's custom shelf names from Goodreads
-router.get("/:id/goodreads/shelves", async (req, res) => {
+router.get("/:id/goodreads/shelves", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const db = getDb();
   const id = parseInt(req.params["id"] ?? "0", 10);
   const gr = db.prepare("SELECT goodreads_user_id FROM goodreads_connections WHERE profile_id = ?").get(id) as { goodreads_user_id: string } | undefined;
@@ -557,7 +558,7 @@ router.get("/:id/goodreads/shelves", async (req, res) => {
   } catch (err) {
     res.status(502).json({ formErrors: [err instanceof Error ? err.message : "Could not read Goodreads shelves."] });
   }
-});
+}));
 
 // GET /api/profiles/:id/goodreads/shelf-mappings
 router.get("/:id/goodreads/shelf-mappings", (req, res) => {
@@ -606,7 +607,7 @@ router.post("/:id/goodreads/shelf-mappings", (req, res) => {
 });
 
 // GET /api/profiles/:id/grimmory/shelves — proxy to Grimmory API
-router.get("/:id/grimmory/shelves", async (req, res) => {
+router.get("/:id/grimmory/shelves", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const db = getDb();
   const id = parseInt(req.params["id"] ?? "0", 10);
   const gc = db.prepare("SELECT base_url, username, password FROM grimmory_connections WHERE profile_id = ?").get(id) as { base_url: string; username: string; password: string } | undefined;
@@ -621,7 +622,7 @@ router.get("/:id/grimmory/shelves", async (req, res) => {
   } catch {
     res.json({ shelves: [] });
   }
-});
+}));
 
 // GET /api/profiles/:id/list-mappings
 router.get("/:id/list-mappings", (req, res) => {
@@ -673,7 +674,7 @@ router.post("/:id/list-mappings", (req, res) => {
 
 // POST /api/profiles/:id/test/grimmory
 // Test credentials may be unsaved. The destination is always from saved settings.
-router.post("/:id/test/grimmory", async (req, res) => {
+router.post("/:id/test/grimmory", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) { res.status(400).json({ error: "Invalid profile id" }); return; }
   const parsed = profileGrimmoryTestSchema.safeParse(req.body);
@@ -702,11 +703,11 @@ router.post("/:id/test/grimmory", async (req, res) => {
   }
 
   res.json({ ok: result.ok, message: result.message });
-});
+}));
 
 // POST /api/profiles/:id/test/hardcover
 // Accepts optional { apiToken } in body.
-router.post("/:id/test/hardcover", async (req, res) => {
+router.post("/:id/test/hardcover", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) { res.status(400).json({ error: "Invalid profile id" }); return; }
   const parsed = profileHardcoverTestSchema.safeParse(req.body);
@@ -733,11 +734,11 @@ router.post("/:id/test/hardcover", async (req, res) => {
   }
 
   res.json(result);
-});
+}));
 
 // POST /api/profiles/:id/test/goodreads
 // Accepts optional { goodreadsUserId } in body.
-router.post("/:id/test/goodreads", async (req, res) => {
+router.post("/:id/test/goodreads", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) { res.status(400).json({ error: "Invalid profile id" }); return; }
   const parsed = profileGoodreadsTestSchema.safeParse(req.body);
@@ -772,11 +773,11 @@ router.post("/:id/test/goodreads", async (req, res) => {
   }
 
   res.json(result);
-});
+}));
 
 // POST /api/profiles/:id/test/audiobookshelf
 // Accepts optional { apiKey } in body.
-router.post("/:id/test/audiobookshelf", async (req, res) => {
+router.post("/:id/test/audiobookshelf", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) { res.status(400).json({ error: "Invalid profile id" }); return; }
   const parsed = profileAudiobookshelfTestSchema.safeParse(req.body);
@@ -811,7 +812,7 @@ router.post("/:id/test/audiobookshelf", async (req, res) => {
   }
 
   res.json(result);
-});
+}));
 
 // ─── Internal DB row types ─────────────────────────────────────────────────────
 

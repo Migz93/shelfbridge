@@ -1,4 +1,4 @@
-import express, { type ErrorRequestHandler } from "express";
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import helmet from "helmet";
 import path from "path";
 import fs from "fs";
@@ -9,7 +9,11 @@ import { getDb, getSetting } from "./db/index.js";
 import { logger } from "./logger.js";
 import { goodreadsTrustedProxy } from "./security/goodreads-transport.js";
 import { createGlobalRateLimiter } from "./rate-limit.js";
-import { initScheduler } from "./scheduler.js";
+import { initScheduler, scheduler } from "./scheduler.js";
+import { registerShutdown } from "./shutdown.js";
+import { runtimeWork } from "./runtime-work.js";
+import { shutdownGoodreadsBrowser } from "./sync/goodreads-browser.js";
+import { closeOutboundDispatchers } from "./security/outbound.js";
 import settingsRouter from "./routes/settings.js";
 import profilesRouter from "./routes/profiles.js";
 import booksRouter from "./routes/books.js";
@@ -22,6 +26,16 @@ const PORT = parseInt(process.env["PORT"] ?? "3000", 10);
 const IS_PROD = process.env["NODE_ENV"] === "production";
 
 const app = express();
+let stopping = false;
+const rejectDuringShutdown: RequestHandler = (_req, res, next) => {
+  if (stopping) {
+    res.setHeader("Connection", "close");
+    res.status(503).json({ error: "Server is shutting down." });
+    return;
+  }
+  next();
+};
+app.use(rejectDuringShutdown);
 const listenerAddress = process.env["SHELFBRIDGE_BIND_ADDRESS"]?.trim() || undefined;
 app.set("listener address", listenerAddress);
 app.set("goodreads trusted proxy", goodreadsTrustedProxy(process.env["SHELFBRIDGE_GOODREADS_TRUSTED_PROXY"]?.trim()));
@@ -63,6 +77,7 @@ logger.info("Transport security policy configured for plain-HTTP deployment", {
   hsts: false
 });
 app.use(express.json());
+app.use(rejectDuringShutdown);
 app.use(sessionMiddleware);
 // Applies to every route. Built assets, cached images and the favicon are exempt
 // from the count (see rate-limit.ts); /images still requires a session.
@@ -124,6 +139,24 @@ if (IS_PROD) {
   });
 }
 
-app.listen({ port: PORT, host: listenerAddress }, () => {
+const server = app.listen({ port: PORT, host: listenerAddress }, () => {
   logger.info(`ShelfBridge listening on port ${PORT}`, { port: PORT, env: process.env["NODE_ENV"] });
+});
+
+
+registerShutdown({
+  server,
+  stop: async () => {
+    stopping = true;
+    await Promise.all([scheduler.stop(), shutdownGoodreadsBrowser()]);
+  },
+  close: async () => {
+    await runtimeWork.drain();
+    await closeOutboundDispatchers();
+    db.close();
+    await new Promise<void>(resolve => {
+      logger.once("finish", resolve);
+      logger.end();
+    });
+  }
 });
