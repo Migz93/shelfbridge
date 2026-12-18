@@ -113,16 +113,19 @@ async function fetchImageBuffer(sourceUrl: string): Promise<Buffer | null> {
           signal: controller.signal
         });
         if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
           logger.warn("ImageCache: fetch failed", { sourceUrl, status: res.status });
           return null;
         }
         const contentType = res.headers.get("content-type") ?? "";
         if (!contentType.startsWith("image/")) {
+          await res.body?.cancel().catch(() => {});
           logger.warn("ImageCache: response is not an image", { sourceUrl, contentType });
           return null;
         }
         const contentLength = Number(res.headers.get("content-length") ?? 0);
         if (contentLength > MAX_BYTES) {
+          await res.body?.cancel().catch(() => {});
           logger.warn("ImageCache: response too large", { sourceUrl, contentLength });
           return null;
         }

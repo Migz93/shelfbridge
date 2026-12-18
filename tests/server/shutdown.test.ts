@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import type { Logger } from "../../src/server/logger.js";
 import { JobScheduler } from "../../src/server/job-scheduler.js";
@@ -246,4 +250,68 @@ test("ShelfBridge drains queued cover work and prevents new browser sign-ins dur
   await shutdownGoodreadsBrowser();
   await shutdownGoodreadsBrowser();
   await assert.rejects(startGoodreadsSignIn("test-owner", "test-revision"), { status: 503 });
+});
+
+
+test("a discarded stalled Grimmory response does not delay graceful shutdown", async () => {
+  const fixture = mkdtempSync(path.join(tmpdir(), "shelfbridge-shutdown-"));
+  const upstream = createServer((_req, res) => {
+    res.writeHead(503, { "Content-Type": "text/plain" });
+    res.write("unavailable");
+    // Deliberately never end the body. The cover downloader must cancel it.
+  });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  const address = upstream.address();
+  assert.ok(address && typeof address !== "string");
+  const script = `
+    import { createServer } from "node:http";
+    import { fetchGrimmoryCoverBuffer } from "./src/server/sync/covers.ts";
+    import { runtimeWork } from "./src/server/runtime-work.ts";
+    import { logger } from "./src/server/logger.ts";
+    import { registerShutdown } from "./src/server/shutdown.ts";
+    const server = createServer((_req, res) => res.end("ok"));
+    server.listen(0, async () => {
+      registerShutdown({
+        server,
+        timeoutMs: 2_000,
+        stop: () => runtimeWork.drain(),
+        close: () => new Promise(resolve => { logger.once("finish", resolve); logger.end(); })
+      });
+      const result = await fetchGrimmoryCoverBuffer("http://127.0.0.1:${address.port}", "fixture", 1);
+      if (result !== null) throw new Error("unexpected cover");
+      console.log("discarded-cover");
+    });
+  `;
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+    env: { ...process.env, DATA_DIR: fixture },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  const closed = once(child, "close");
+  let output = "";
+  let errors = "";
+  let sent = false;
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => { errors += chunk; });
+  child.stdout.on("data", (chunk: string) => {
+    output += chunk;
+    if (!sent && output.includes("discarded-cover")) {
+      sent = true;
+      child.kill("SIGTERM");
+    }
+  });
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000);
+  try {
+    const [code, signal] = await closed;
+    assert.equal(signal, null, output + errors);
+    assert.equal(code, 0, output + errors);
+    assert.match(output, /discarded-cover/);
+    assert.match(output, /Shutdown complete/);
+  } finally {
+    clearTimeout(timeout);
+    upstream.closeAllConnections();
+    await new Promise<void>(resolve => upstream.close(() => resolve()));
+    rmSync(fixture, { recursive: true, force: true });
+  }
 });

@@ -31,7 +31,11 @@ async function fetchGrimmoryCoverFromPath(baseUrl: string, token: string, grimmo
   try {
     return await Promise.race([runtimeWork.track((async () => {
       const res = await fetchIntegration(url, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
-      if (!res.ok) { logger.warn("Grimmory cover fetch non-OK", { grimmoryBookId, status: res.status, url }); return null; }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        logger.warn("Grimmory cover fetch non-OK", { grimmoryBookId, status: res.status, url });
+        return null;
+      }
       const reader = res.body?.getReader();
       if (!reader) return null;
       const chunks: Buffer[] = [];

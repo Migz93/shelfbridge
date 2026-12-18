@@ -548,7 +548,7 @@ Informational timing at small/medium/large synthetic library sizes (documents re
 
 | Test | What it checks |
 |---|---|
-| Shutdown lifecycle | Active jobs drain, manual and timer rejection is reported, work spawned by failed parallel requests and queued cover-cache tasks drains, new browser sign-ins are blocked, and signals are idempotent, bounded and close active keep-alive connections. |
+| Shutdown lifecycle | Active jobs drain, manual and timer rejection is reported, work spawned by failed parallel requests and queued cover-cache tasks drains, new browser sign-ins are blocked, discarded stalled cover responses are released, and signals are idempotent, bounded and close active keep-alive connections. |
 
 ### Known gaps
 
