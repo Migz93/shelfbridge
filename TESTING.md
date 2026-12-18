@@ -21,7 +21,7 @@ validation stays focused on the task.
 
 | Workflow check | What it checks |
 |---|---|
-| Docker AMD64 build and startup | Production Docker build, fresh unconfigured startup, container health and HTTP endpoint, SQLite native module, writable `/config`, and non-root app process |
+| Docker AMD64 build and startup | Production Docker build, fresh unconfigured startup, container health and HTTP endpoint, SQLite native module, writable `/config`, non-root app process, graceful stop and restart using the same storage |
 | Docker ARM64 build | Production Docker build under QEMU for `linux/arm64`; startup is not tested |
 
 These run automatically on pull requests without publishing images. Builds need
@@ -543,6 +543,12 @@ Rejected saves preserve the revision, and each successful save or clear changes 
 ### `tests/server/bookIdentity.bench.test.ts` — Reconciliation benchmarks
 
 Informational timing at small/medium/large synthetic library sizes (documents reconciliation cost, not a hard pass/fail gate), plus one scaling assertion: a scoped reconcile against a large pre-reconciled catalog completes well under the cost of a full reconcile of that catalog, with a generous margin to avoid flaking on a slow runner.
+
+### `tests/server/shutdown.test.ts` — Graceful shutdown
+
+| Test | What it checks |
+|---|---|
+| Shutdown lifecycle | Active jobs drain, manual and timer rejection is reported, work spawned by failed parallel requests and queued cover-cache tasks drains, new browser sign-ins are blocked, and signals are idempotent, bounded and close active keep-alive connections. |
 
 ### Known gaps
 

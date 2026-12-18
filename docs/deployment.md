@@ -28,6 +28,21 @@ and recreating the container with its existing startup and scheduled jobs.
 Proceed without separate confirmation about manual jobs or schedule changes.
 An idle window is not required; running jobs may be interrupted.
 
+### Graceful shutdown
+
+ShelfBridge handles SIGTERM and SIGINT by closing the HTTP listener, stopping
+scheduled and manual job starts, and waiting for already accepted requests
+and background work. The Goodreads sign-in browser is closed and active or queued cover-cache and
+profile-sync work is drained. Startup recovery handles interrupted sync records.
+Once drained, it closes SQLite and ends logging, then exits with status 0.
+If work cannot finish within 50 seconds, the process exits with status 1 without
+closing SQLite underneath running work.
+
+Use a Docker stop timeout of at least 60 seconds (`--stop-timeout 60` for
+standalone containers, `stop_grace_period: 60s` for Compose). For an existing
+container, `docker stop --timeout 60 shelfbridge` supplies the grace period for that
+stop. A nonzero exit status indicates an incomplete shutdown.
+
 ## Persistent Data
 
 Everything ShelfBridge keeps — config, SQLite database, image cache, logs — lives in `/config`,

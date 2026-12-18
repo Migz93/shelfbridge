@@ -79,6 +79,7 @@ docker run -d \
   --network bridge \
   -p 9303:9303 \
   -v /opt/shelfbridge:/config \
+  --stop-timeout 60 \
   --restart unless-stopped \
   ghcr.io/migz93/shelfbridge:latest
 ```
@@ -94,6 +95,7 @@ services:
     container_name: shelfbridge
     network_mode: bridge
     restart: unless-stopped
+    stop_grace_period: 60s
     ports:
       - "9303:9303"
     volumes:

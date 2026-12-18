@@ -139,6 +139,24 @@ jobs:
           db.close();
           NODE
 
+      - name: Verify AMD64 graceful shutdown and restart
+        if: matrix.arch == 'amd64'
+        timeout-minutes: 4
+        run: |
+          docker stop --timeout 60 "$APP_NAME"
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$APP_NAME")" = 0
+          docker start "$APP_NAME"
+          for attempt in {1..40}; do
+            if curl --fail --silent --max-time 2 "http://127.0.0.1:$APP_PORT/api/health"; then
+              docker stop --timeout 60 "$APP_NAME"
+              test "$(docker inspect --format '{{.State.ExitCode}}' "$APP_NAME")" = 0
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Container did not serve health after restart" >&2
+          exit 1
+
       - name: Show AMD64 container diagnostics on failure
         if: failure() && matrix.arch == 'amd64'
         run: |

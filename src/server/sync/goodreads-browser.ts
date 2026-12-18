@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import type { Browser, BrowserContext, Page } from "playwright-core";
@@ -26,23 +27,33 @@ type SignIn = {
   timer: NodeJS.Timeout;
   busy: boolean;
   closing: boolean;
+  closePromise?: Promise<void>;
 };
 
 let active: SignIn | undefined;
+let stopping = false;
 
 export class GoodreadsBrowserError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-async function close(state: SignIn): Promise<void> {
-  if (state.closing) return;
+function close(state: SignIn): Promise<void> {
+  if (state.closePromise) return state.closePromise;
   state.closing = true;
   state.cancellation.abort();
   clearInterval(state.timer);
-  state.closeProxy?.();
-  await state.launch?.catch(() => {});
-  await state.browser?.close().catch(() => {});
-  if (active === state) active = undefined;
+  state.closePromise = runtimeWork.track((async () => {
+    state.closeProxy?.();
+    await state.launch?.catch(() => {});
+    await state.browser?.close().catch(() => {});
+    if (active === state) active = undefined;
+  })());
+  return state.closePromise;
+}
+
+export async function shutdownGoodreadsBrowser(): Promise<void> {
+  stopping = true;
+  if (active) await close(active);
 }
 
 function failedPageMessage(status?: number): string | undefined {
@@ -112,8 +123,10 @@ async function launch(state: SignIn): Promise<void> {
 }
 
 export async function startGoodreadsSignIn(owner: string, savedVersion: string): Promise<string> {
+  if (stopping) throw new GoodreadsBrowserError("Server is shutting down.", 503);
   // A tab reload can lose its sign-in ID even if the browser is still open.
   if (active?.owner === owner && !active.closing) await close(active);
+  if (stopping) throw new GoodreadsBrowserError("Server is shutting down.", 503);
   if (active) throw new GoodreadsBrowserError("A Goodreads sign-in is already open. Finish or cancel it first.", 409);
   const expiresAt = Date.now() + TIMEOUT_MS;
   const timer = setInterval(() => {

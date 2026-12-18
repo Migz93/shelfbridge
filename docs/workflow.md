@@ -104,9 +104,10 @@ architecture has its own build-cache scope and can fall back to the existing
 publishing cache to warm its first PR build. The existing npm checks still run
 independently.
 
-These checks cover fresh startup, not configured integrations or upgrades using
-existing data. They run on pull requests only; Docker publishing remains in the
-separate develop and release workflows. To require them before merging, select
+These checks cover fresh startup, graceful shutdown and restart with the same
+disposable data. Configured integrations and upgrades using existing data are
+outside their scope. They run on pull requests only; Docker publishing remains
+in the separate develop and release workflows. To require them before merging, select
 both check names in the repository's branch rules.
 
 ---

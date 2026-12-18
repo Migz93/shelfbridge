@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import { Router } from "express";
 import { getDb, getSetting, setSetting, setSettingForDb } from "../db/index.js";
 import type Database from "better-sqlite3";
@@ -120,7 +121,7 @@ router.patch("/", (req, res) => {
   res.json(readSettings());
 });
 
-router.post("/grimmory/test", async (req, res) => {
+router.post("/grimmory/test", runtimeWork.handler(async (req, res) => {
   const parsed = integrationTestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json(validationErrorResponse(parsed.error));
@@ -133,9 +134,9 @@ router.post("/grimmory/test", async (req, res) => {
   }
   const result = await testGrimmoryServer(url);
   res.json(result);
-});
+}));
 
-router.post("/chaptarr/test", async (req, res) => {
+router.post("/chaptarr/test", runtimeWork.handler(async (req, res) => {
   const parsed = chaptarrTestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json(validationErrorResponse(parsed.error));
@@ -154,9 +155,9 @@ router.post("/chaptarr/test", async (req, res) => {
   }
   const result = await testChaptarrConnection(url, key);
   res.json(result);
-});
+}));
 
-router.post("/audiobookshelf/test", async (req, res) => {
+router.post("/audiobookshelf/test", runtimeWork.handler(async (req, res) => {
   const parsed = integrationTestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json(validationErrorResponse(parsed.error));
@@ -169,7 +170,7 @@ router.post("/audiobookshelf/test", async (req, res) => {
   }
   const result = await testAudiobookshelfServer(url);
   res.json(result);
-});
+}));
 
 // Valid preset intervals in minutes. 0 = Disabled.
 const SYNC_PRESETS_MINUTES = [0, 1, 2, 5, 10, 15, 30, 60, 120, 240, 360, 720, 1440];
@@ -278,7 +279,7 @@ type LogLevel = (typeof LEVEL_ORDER)[number];
 const isLogLevel = (v: unknown): v is LogLevel =>
   typeof v === "string" && (LEVEL_ORDER as readonly string[]).includes(v);
 
-router.get("/logs", async (req, res) => {
+router.get("/logs", runtimeWork.handler(async (req, res) => {
   const rawPage = typeof req.query["page"] === "string" ? Number(req.query["page"]) : 1;
   const page = Math.max(1, Number.isFinite(rawPage) ? rawPage : 1);
   const rawPageSize = typeof req.query["pageSize"] === "string" ? Number(req.query["pageSize"]) : 25;
@@ -323,7 +324,7 @@ router.get("/logs", async (req, res) => {
     pageInfo: { page, pageSize, pages, total }
   };
   res.json(response);
-});
+}));
 
 router.get("/about", (_req, res) => {
   // Read the database's actual PRAGMA user_version rather than the code's

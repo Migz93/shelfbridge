@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import { decryptCredential } from "../security/credentials.js";
 import { Router } from "express";
 import { getDb, getSetting } from "../db/index.js";
@@ -1100,7 +1101,7 @@ router.post("/:bookId/duplicates/:duplicateId/dismiss", (req, res) => {
 });
 
 // POST /api/books/:bookId/duplicates/:duplicateId/merge
-router.post("/:bookId/duplicates/:duplicateId/merge", async (req, res) => {
+router.post("/:bookId/duplicates/:duplicateId/merge", runtimeWork.handler<{ bookId: string; duplicateId: string }>(async (req, res) => {
   const db = getDb();
   const bookId = parsePositiveId(req.params["bookId"]);
   const duplicateId = parsePositiveId(req.params["duplicateId"]);
@@ -1197,7 +1198,7 @@ router.post("/:bookId/duplicates/:duplicateId/merge", async (req, res) => {
       res.json(response);
     }
   } catch (err) { logger.warn("Failed duplicate merge", { bookId, duplicateId, error: err }); res.status(502).json({ error: err instanceof Error ? err.message : String(err) }); }
-});
+}));
 
 // POST /api/books/:bookId/chaptarr-id-mismatch/dismiss
 router.post("/:bookId/chaptarr-id-mismatch/dismiss", (req, res) => {
@@ -1247,7 +1248,7 @@ router.post("/:bookId/chaptarr-id-mismatch/dismiss", (req, res) => {
 
 // POST /api/books/:bookId/relationships/:profileId/write-grimmory-id
 // :profileId corresponds to BookRelationship.id (which equals profile_id in the new schema)
-router.post("/:bookId/relationships/:profileId/write-grimmory-id", async (req, res) => {
+router.post("/:bookId/relationships/:profileId/write-grimmory-id", runtimeWork.handler<{ bookId: string; profileId: string }>(async (req, res) => {
   const db = getDb();
   const bookId = parsePositiveId(req.params["bookId"]);
   const profileId = parsePositiveId(req.params["profileId"]);
@@ -1342,7 +1343,7 @@ router.post("/:bookId/relationships/:profileId/write-grimmory-id", async (req, r
     logger.warn("Failed to write external ID to Grimmory", { bookId, profileId, source, error: err });
     res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
   }
-});
+}));
 
 // GET /api/books/:id
 router.get("/:id", (req, res) => {

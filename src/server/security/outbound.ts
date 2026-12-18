@@ -252,6 +252,10 @@ const coverDispatcher = new Agent({
   connect: { lookup: lookupPublicAddress } as never
 });
 
+export async function closeCoverDispatcher(): Promise<void> {
+  await coverDispatcher.close();
+}
+
 let coverFetch = undiciFetch;
 
 // Test seam for callers that need to exercise cover-cache handling without

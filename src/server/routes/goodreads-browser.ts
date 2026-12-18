@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { GOODREADS_SIGN_IN_KEYS } from "../../shared/types.js";
@@ -45,27 +46,27 @@ export function createGoodreadsBrowserRouter(saveSession: (cookie: string) => vo
     }
     next();
   });
-  router.post("/", async (req, res) => {
+  router.post("/", runtimeWork.handler(async (req, res) => {
     try {
       const id = await startGoodreadsSignIn(req.sessionId!, readGoodreadsSessionRevision(getDb()));
       res.status(201).json({ id });
     } catch (error) { report(res, error); }
-  });
-  router.get("/:id/screen", async (req: Request<{ id: string }>, res) => {
+  }));
+  router.get("/:id/screen", runtimeWork.handler(async (req: Request<{ id: string }>, res) => {
     try {
       const { jpeg, warning } = await readGoodreadsSignInScreen(req.sessionId!, req.params.id);
       res.json({ image: jpeg.toString("base64"), warning });
     } catch (error) { report(res, error); }
-  });
-  router.post("/:id/input", async (req: Request<{ id: string }>, res) => {
+  }));
+  router.post("/:id/input", runtimeWork.handler(async (req: Request<{ id: string }>, res) => {
     const parsed = inputSchema.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ formErrors: ["Invalid browser input."] }); return; }
     try {
       await sendGoodreadsSignInInput(req.sessionId!, req.params.id, parsed.data);
       res.status(204).end();
     } catch (error) { report(res, error); }
-  });
-  router.post("/:id/finish", async (req: Request<{ id: string }>, res) => {
+  }));
+  router.post("/:id/finish", runtimeWork.handler(async (req: Request<{ id: string }>, res) => {
     try {
       const tracked = trackedShelves();
       await finishGoodreadsSignIn(req.sessionId!, req.params.id, async (cookie, signal) => {
@@ -87,10 +88,10 @@ export function createGoodreadsBrowserRouter(saveSession: (cookie: string) => vo
       });
       res.status(204).end();
     } catch (error) { report(res, error); }
-  });
-  router.delete("/:id", async (req: Request<{ id: string }>, res) => {
+  }));
+  router.delete("/:id", runtimeWork.handler(async (req: Request<{ id: string }>, res) => {
     await cancelGoodreadsSignIn(req.sessionId!, req.params.id);
     res.status(204).end();
-  });
+  }));
   return router;
 }
