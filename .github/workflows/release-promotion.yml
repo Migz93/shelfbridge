@@ -1,0 +1,57 @@
+name: Prepare release PR
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: Show the release decision without editing GitHub
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: shelfbridge-release-promotion
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: >-
+      github.repository == 'Migz93/shelfbridge' && github.ref == 'refs/heads/develop' &&
+      github.event_name == 'workflow_dispatch' && inputs.preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Preview release thresholds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: 'true'
+        run: node .github/scripts/prepare-release-pr.mjs
+
+  prepare:
+    if: >-
+      github.repository == 'Migz93/shelfbridge' && github.ref == 'refs/heads/develop' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.preview))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: release-promotion
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check release thresholds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Environment secret: ShelfBridge-only fine-grained token with Pull requests: write.
+          PROMOTION_TOKEN: ${{ secrets.RELEASE_PROMOTION_TOKEN }}
+          PREVIEW: 'false'
+        run: node .github/scripts/prepare-release-pr.mjs
