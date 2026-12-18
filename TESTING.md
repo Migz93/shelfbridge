@@ -331,6 +331,7 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 | Browser egress | Allows the configured HTTPS sign-in and asset hosts and rejects local addresses, unrelated hosts and ports |
 | Browser proxy lifetime | Denies a loopback tunnel and stops accepting connections after browser cleanup |
 | Blocked sign-in navigation | Reports the HTTP error and manual fallback |
+| Shutdown during stalled context creation | Closes the assigned Chromium browser before waiting for stalled setup and rejects the interrupted sign-in. |
 
 ### `tests/server/goodreads-shelves.test.ts` — Signed-in Goodreads shelf snapshots
 

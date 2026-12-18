@@ -40,14 +40,19 @@ export class GoodreadsBrowserError extends Error {
 function close(state: SignIn): Promise<void> {
   if (state.closePromise) return state.closePromise;
   state.closing = true;
-  state.cancellation.abort();
-  clearInterval(state.timer);
-  state.closePromise = runtimeWork.track((async () => {
+  state.closePromise = runtimeWork.track(Promise.resolve().then(async () => {
+    state.cancellation.abort();
+    clearInterval(state.timer);
     state.closeProxy?.();
+    // Once Chromium is assigned, close it immediately so stalled context/page
+    // setup calls reject. If launch is still obtaining the browser, close the
+    // late assignment once launch observes that shutdown has started.
+    const browser = state.browser;
+    if (browser) await browser.close().catch(() => {});
     await state.launch?.catch(() => {});
-    await state.browser?.close().catch(() => {});
+    if (state.browser !== browser) await state.browser?.close().catch(() => {});
     if (active === state) active = undefined;
-  })());
+  }));
   return state.closePromise;
 }
 

@@ -85,7 +85,7 @@ test("pending work drains tasks that spawn follow-up work and handle rejections"
   const drain = work.drain().then(() => { drained = true; });
   release();
   await start;
-  await Promise.resolve();
+  await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(drained, false);
   releaseFollowUp();
   await drain;
@@ -200,7 +200,7 @@ test("shutdown closes a keep-alive connection as soon as its active response fin
   child.stderr.on("data", (chunk: string) => { errors += chunk; });
   child.stdout.on("data", (chunk: string) => {
     output += chunk;
-    const port = output.match(/ready:(\d+)/)?.[1];
+    const port = output.match(/ready:(\d+)\r?\n/)?.[1];
     if (port && !response) {
       response = fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(5000) }).then(res => res.text());
       // Keep failures observed even if the process exits before the fetch does.
