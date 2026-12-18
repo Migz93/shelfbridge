@@ -13,7 +13,7 @@ import { initScheduler, scheduler } from "./scheduler.js";
 import { registerShutdown } from "./shutdown.js";
 import { runtimeWork } from "./runtime-work.js";
 import { shutdownGoodreadsBrowser } from "./sync/goodreads-browser.js";
-import { closeCoverDispatcher } from "./security/outbound.js";
+import { closeOutboundDispatchers } from "./security/outbound.js";
 import settingsRouter from "./routes/settings.js";
 import profilesRouter from "./routes/profiles.js";
 import booksRouter from "./routes/books.js";
@@ -152,7 +152,7 @@ registerShutdown({
   },
   close: async () => {
     await runtimeWork.drain();
-    await closeCoverDispatcher();
+    await closeOutboundDispatchers();
     db.close();
     await new Promise<void>(resolve => {
       logger.once("finish", resolve);

@@ -253,65 +253,92 @@ test("ShelfBridge drains queued cover work and prevents new browser sign-ins dur
 });
 
 
-test("a discarded stalled Grimmory response does not delay graceful shutdown", async () => {
-  const fixture = mkdtempSync(path.join(tmpdir(), "shelfbridge-shutdown-"));
-  const upstream = createServer((_req, res) => {
-    res.writeHead(503, { "Content-Type": "text/plain" });
-    res.write("unavailable");
-    // Deliberately never end the body. The cover downloader must cancel it.
-  });
-  upstream.listen(0, "127.0.0.1");
-  await once(upstream, "listening");
-  const address = upstream.address();
-  assert.ok(address && typeof address !== "string");
-  const script = `
-    import { createServer } from "node:http";
-    import { fetchGrimmoryCoverBuffer } from "./src/server/sync/covers.ts";
-    import { runtimeWork } from "./src/server/runtime-work.ts";
-    import { logger } from "./src/server/logger.ts";
-    import { registerShutdown } from "./src/server/shutdown.ts";
-    const server = createServer((_req, res) => res.end("ok"));
-    server.listen(0, async () => {
-      registerShutdown({
-        server,
-        timeoutMs: 2_000,
-        stop: () => runtimeWork.drain(),
-        close: () => new Promise(resolve => { logger.once("finish", resolve); logger.end(); })
-      });
-      const result = await fetchGrimmoryCoverBuffer("http://127.0.0.1:${address.port}", "fixture", 1);
-      if (result !== null) throw new Error("unexpected cover");
-      console.log("discarded-cover");
+test("discarded stalled Grimmory responses and unused outbound bodies do not delay shutdown", async () => {
+  for (const status of [503, 302]) {
+    const fixture = mkdtempSync(path.join(tmpdir(), "shelfbridge-shutdown-"));
+    let discarded = false;
+    let ready = false;
+    let child: ReturnType<typeof spawn> | undefined;
+    let sent = false;
+    const signalWhenReady = () => {
+      if (!sent && discarded && ready && child) {
+        sent = true;
+        child.kill("SIGTERM");
+      }
+    };
+    const upstream = createServer((req, res) => {
+      if (req.url === "/abandoned") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+      } else {
+        res.once("close", () => { discarded = true; signalWhenReady(); });
+        res.writeHead(status, {
+          "Content-Type": "text/plain",
+          ...(status === 302 ? { Location: "http://[" } : {})
+        });
+      }
+      res.write("unavailable");
+      // Deliberately never end the body.
     });
-  `;
-  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
-    env: { ...process.env, DATA_DIR: fixture },
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-  const closed = once(child, "close");
-  let output = "";
-  let errors = "";
-  let sent = false;
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk: string) => { errors += chunk; });
-  child.stdout.on("data", (chunk: string) => {
-    output += chunk;
-    if (!sent && output.includes("discarded-cover")) {
-      sent = true;
-      child.kill("SIGTERM");
+    upstream.listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    const address = upstream.address();
+    assert.ok(address && typeof address !== "string");
+    const script = `
+      import { createServer } from "node:http";
+      import { fetchGrimmoryCoverBuffer } from "./src/server/sync/covers.ts";
+      import { closeOutboundDispatchers } from "./src/server/security/outbound.ts";
+      import { runtimeWork } from "./src/server/runtime-work.ts";
+      import { logger } from "./src/server/logger.ts";
+      import { registerShutdown } from "./src/server/shutdown.ts";
+      const server = createServer((_req, res) => res.end("ok"));
+      server.listen(0, async () => {
+        registerShutdown({
+          server,
+          timeoutMs: 2_000,
+          stop: () => runtimeWork.drain(),
+          close: async () => {
+            await closeOutboundDispatchers();
+            await new Promise(resolve => { logger.once("finish", resolve); logger.end(); });
+          }
+        });
+        const result = await fetchGrimmoryCoverBuffer("http://127.0.0.1:${address.port}", "fixture", 1);
+        if (result !== null) throw new Error("unexpected cover");
+        // Represent a response an integration did not consume. Closing outbound
+        // dispatchers after tracked work drains must release this connection too.
+        await fetch("http://127.0.0.1:${address.port}/abandoned");
+        console.log("ready-to-shutdown");
+      });
+    `;
+    const processUnderTest = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+      env: { ...process.env, DATA_DIR: fixture },
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    child = processUnderTest;
+    const closed = once(processUnderTest, "close");
+    let output = "";
+    let errors = "";
+    processUnderTest.stdout.setEncoding("utf8");
+    processUnderTest.stderr.setEncoding("utf8");
+    processUnderTest.stderr.on("data", (chunk: string) => { errors += chunk; });
+    processUnderTest.stdout.on("data", (chunk: string) => {
+      output += chunk;
+      if (output.includes("ready-to-shutdown")) {
+        ready = true;
+        signalWhenReady();
+      }
+    });
+    const timeout = setTimeout(() => processUnderTest.kill("SIGKILL"), 10_000);
+    try {
+      const [code, signal] = await closed;
+      assert.equal(signal, null, output + errors);
+      assert.equal(code, 0, output + errors);
+      assert.equal(discarded, true);
+      assert.match(output, /Shutdown complete/);
+    } finally {
+      clearTimeout(timeout);
+      upstream.closeAllConnections();
+      await new Promise<void>(resolve => upstream.close(() => resolve()));
+      rmSync(fixture, { recursive: true, force: true });
     }
-  });
-  const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000);
-  try {
-    const [code, signal] = await closed;
-    assert.equal(signal, null, output + errors);
-    assert.equal(code, 0, output + errors);
-    assert.match(output, /discarded-cover/);
-    assert.match(output, /Shutdown complete/);
-  } finally {
-    clearTimeout(timeout);
-    upstream.closeAllConnections();
-    await new Promise<void>(resolve => upstream.close(() => resolve()));
-    rmSync(fixture, { recursive: true, force: true });
   }
 });

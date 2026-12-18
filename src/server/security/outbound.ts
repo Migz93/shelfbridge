@@ -1,6 +1,6 @@
 import dns from "node:dns/promises";
 import net from "node:net";
-import { Agent, fetch as undiciFetch } from "undici";
+import { Agent, fetch as undiciFetch, getGlobalDispatcher } from "undici";
 
 export class UnsafeIntegrationUrlError extends Error {
   constructor(message: string) {
@@ -252,10 +252,10 @@ const coverDispatcher = new Agent({
   connect: { lookup: lookupPublicAddress } as never
 });
 
-export async function closeCoverDispatcher(): Promise<void> {
-  // Tracked consumers have drained. Destroy any idle or discarded response
-  // streams so an unread remote body cannot hold the process open.
-  await coverDispatcher.destroy();
+export async function closeOutboundDispatchers(): Promise<void> {
+  // All accepted consumers have drained. Release both public-cover and
+  // integration connections, including any unread remote response streams.
+  await Promise.all([coverDispatcher.destroy(), getGlobalDispatcher().destroy()]);
 }
 
 let coverFetch = undiciFetch;
@@ -296,18 +296,17 @@ async function fetchFollowingSameOriginRedirects(url: string, init: RequestInit)
     if (res.status < 300 || res.status >= 400) return res;
     const location = res.headers.get("location");
     if (!location) return res;
-    const nextUrl = new URL(location, currentUrl);
-    // This response is a redirect being followed or rejected, not returned to
-    // the caller — its body is never read, so it must be released here or the
-    // connection stays pooled until GC for every hop of a redirect chain.
-    // Best-effort: an already-errored body (e.g. a connection drop after
-    // headers) rejects on cancel() too, and that must not fail an otherwise
-    // valid redirect.
-    await res.body?.cancel().catch(() => {});
-    if (nextUrl.origin !== originalOrigin) {
-      throw new UnsafeIntegrationUrlError("Integration redirected to a different origin");
+    // Every followed or rejected redirect discards its body, including a
+    // malformed Location header. Release it even if parsing or validation fails.
+    try {
+      const nextUrl = new URL(location, currentUrl);
+      if (nextUrl.origin !== originalOrigin) {
+        throw new UnsafeIntegrationUrlError("Integration redirected to a different origin");
+      }
+      currentUrl = nextUrl.toString();
+    } finally {
+      await res.body?.cancel().catch(() => {});
     }
-    currentUrl = nextUrl.toString();
   }
   throw new UnsafeIntegrationUrlError("Integration exceeded the maximum number of redirects");
 }
