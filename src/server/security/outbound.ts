@@ -253,7 +253,9 @@ const coverDispatcher = new Agent({
 });
 
 export async function closeCoverDispatcher(): Promise<void> {
-  await coverDispatcher.close();
+  // Tracked consumers have drained. Destroy any idle or discarded response
+  // streams so an unread remote body cannot hold the process open.
+  await coverDispatcher.destroy();
 }
 
 let coverFetch = undiciFetch;

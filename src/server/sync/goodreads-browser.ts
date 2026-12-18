@@ -77,6 +77,9 @@ async function launch(state: SignIn): Promise<void> {
   state.browser = await chromium.launch({
     executablePath: process.env["GOODREADS_BROWSER_PATH"] || undefined,
     headless: false,
+    // The application shutdown handler owns SIGTERM/SIGINT and closes the browser.
+    handleSIGTERM: false,
+    handleSIGINT: false,
     chromiumSandbox: true,
     proxy: { server: proxy.url, bypass: "<-loopback>" },
     args: ["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
