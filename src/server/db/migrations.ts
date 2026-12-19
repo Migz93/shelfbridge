@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { chmodSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { CHAPTARR_API_KEY, createCredentialKey, encryptCredential } from "../security/credentials.js";
 import { logger } from "../logger.js";
 import { probableDuplicateAuthorKey, probableDuplicateTitleKey } from "./duplicateKeys.js";
 
@@ -604,7 +605,49 @@ const migration7: Migration = {
   }
 };
 
-export const migrations: Migration[] = [migration1, migration2, migration3, migration4, migration5, migration6, migration7];
+const migration8: Migration = {
+  version: 8,
+  description: "Encrypt integration credentials with a database-local key",
+  up(db: Database.Database): void {
+    createCredentialKey(db);
+
+    // Reduce plaintext left in SQLite pages by the rewrite. Old WAL frames
+    // and pre-upgrade backups can still contain plaintext.
+    const previousSecureDelete = db.pragma("secure_delete", { simple: true }) as number;
+    db.pragma("secure_delete = ON");
+    try {
+      const profileCredentials = [
+        ["grimmory_connections", "password", "grimmory.password"],
+        ["grimmory_connections", "refresh_token", "grimmory.refreshToken"],
+        ["hardcover_connections", "api_token", "hardcover.apiToken"],
+        ["audiobookshelf_connections", "api_key", "audiobookshelf.apiKey"]
+      ] as const;
+
+      for (const [table, column, field] of profileCredentials) {
+        const rows = db.prepare(`
+          SELECT profile_id, ${column} AS value FROM ${table} WHERE ${column} <> ''
+        `).all() as { profile_id: number; value: string }[];
+        const update = db.prepare(`UPDATE ${table} SET ${column} = ? WHERE profile_id = ?`);
+        for (const { profile_id, value } of rows) {
+          update.run(encryptCredential(db, field, profile_id, value), profile_id);
+        }
+      }
+
+      const chaptarr = db.prepare("SELECT value FROM app_settings WHERE key = ?").get(CHAPTARR_API_KEY) as
+        { value: string } | undefined;
+      if (chaptarr?.value) {
+        db.prepare("UPDATE app_settings SET value = ? WHERE key = ?").run(
+          encryptCredential(db, CHAPTARR_API_KEY, "global", chaptarr.value),
+          CHAPTARR_API_KEY
+        );
+      }
+    } finally {
+      db.pragma(`secure_delete = ${previousSecureDelete}`);
+    }
+  }
+};
+
+export const migrations: Migration[] = [migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8];
 
 // Guards against a typo'd version number: a duplicate would let two migrations
 // silently race to apply at the same version, and a gap (e.g. 1, 3 — skipping

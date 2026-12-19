@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import { Router } from "express";
 import { getDb, getSetting, setSetting, setSettingForDb } from "../db/index.js";
 import type Database from "better-sqlite3";
@@ -9,6 +10,10 @@ import { scheduler } from "../scheduler.js";
 import { getRecentLogs, readRecentMachineLogs } from "../logger.js";
 import { APP_VERSION, BUILD_CHANNEL, BUILD_COMMIT } from "../version.js";
 import { logger } from "../logger.js";
+import { randomUUID } from "node:crypto";
+import { GOODREADS_TRANSPORT_ERROR, isGoodreadsTransportSecure } from "../security/goodreads-transport.js";
+import { CHAPTARR_API_KEY, GOODREADS_SESSION_COOKIE, GOODREADS_SESSION_REVISION, CredentialStorageError } from "../security/credentials.js";
+import { createGoodreadsBrowserRouter } from "./goodreads-browser.js";
 import { validateIntegrationUrl } from "../security/outbound.js";
 import {
   chaptarrTestSchema,
@@ -34,11 +39,25 @@ export function applySettingsPatch(
     if (body.sync?.historyRetentionDays !== undefined) setSettingForDb(db, "sync.historyRetentionDays", String(body.sync.historyRetentionDays));
     if (body.sync?.conflictStrategy !== undefined) setSettingForDb(db, "sync.conflictStrategy", body.sync.conflictStrategy);
     if (body.chaptarr?.baseUrl !== undefined) setSettingForDb(db, "chaptarr.baseUrl", validateIntegrationUrl(body.chaptarr.baseUrl));
-    if (body.chaptarr?.apiKey !== undefined) setSettingForDb(db, "chaptarr.apiKey", body.chaptarr.apiKey);
+    if (body.chaptarr?.apiKey !== undefined) setSettingForDb(db, CHAPTARR_API_KEY, body.chaptarr.apiKey);
     if (body.chaptarr?.addMenuLink !== undefined) setSettingForDb(db, "chaptarr.addMenuLink", String(body.chaptarr.addMenuLink));
     if (body.audiobookshelf?.baseUrl !== undefined) setSettingForDb(db, "audiobookshelf.baseUrl", validateIntegrationUrl(body.audiobookshelf.baseUrl));
     if (body.audiobookshelf?.addMenuLink !== undefined) setSettingForDb(db, "audiobookshelf.addMenuLink", String(body.audiobookshelf.addMenuLink));
+    if (body.goodreads?.sessionCookie !== undefined) {
+      setSettingForDb(db, GOODREADS_SESSION_COOKIE, body.goodreads.sessionCookie);
+      setSettingForDb(db, GOODREADS_SESSION_REVISION, randomUUID());
+      db.prepare("UPDATE goodreads_connections SET status = 'untested'").run();
+    }
   })();
+}
+
+function credentialConfigured(key: typeof CHAPTARR_API_KEY | typeof GOODREADS_SESSION_COOKIE): boolean {
+  try {
+    return Boolean(getSetting(key, "").trim());
+  } catch (error) {
+    if (!(error instanceof CredentialStorageError)) throw error;
+    return false;
+  }
 }
 
 function readSettings(): AppSettings {
@@ -61,15 +80,20 @@ function readSettings(): AppSettings {
     },
     chaptarr: {
       baseUrl: getSetting("chaptarr.baseUrl", ""),
-      apiKeyConfigured: Boolean(getSetting("chaptarr.apiKey", "").trim()),
+      apiKeyConfigured: credentialConfigured(CHAPTARR_API_KEY),
       addMenuLink: getSetting("chaptarr.addMenuLink", "true") === "true",
     },
+    goodreads: { sessionConfigured: credentialConfigured(GOODREADS_SESSION_COOKIE) },
     audiobookshelf: {
       baseUrl: getSetting("audiobookshelf.baseUrl", ""),
       addMenuLink: getSetting("audiobookshelf.addMenuLink", "true") === "true",
     },
   };
 }
+
+router.use("/goodreads/browser", createGoodreadsBrowserRouter((sessionCookie) => {
+  applySettingsPatch(getDb(), { goodreads: { sessionCookie } });
+}));
 
 router.get("/", (_req, res) => {
   res.json(readSettings());
@@ -89,58 +113,64 @@ router.patch("/", (req, res) => {
   }
   const body = parsed.data;
 
+  if (body.goodreads?.sessionCookie && !isGoodreadsTransportSecure(req)) {
+    res.status(403).json({ formErrors: [GOODREADS_TRANSPORT_ERROR] });
+    return;
+  }
   applySettingsPatch(getDb(), body);
   res.json(readSettings());
 });
 
-router.post("/grimmory/test", async (req, res) => {
-  const parsed = integrationTestSchema.safeParse(req.body);
+router.post("/grimmory/test", runtimeWork.handler(async (req, res) => {
+  const parsed = integrationTestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json(validationErrorResponse(parsed.error));
     return;
   }
-  const { baseUrl } = parsed.data;
-  const url = baseUrl ?? getSetting("grimmory.baseUrl", "");
+  const url = getSetting("grimmory.baseUrl", "");
   if (!url) {
     res.json({ ok: false, message: "No base URL configured" });
     return;
   }
   const result = await testGrimmoryServer(url);
   res.json(result);
-});
+}));
 
-router.post("/chaptarr/test", async (req, res) => {
+router.post("/chaptarr/test", runtimeWork.handler(async (req, res) => {
   const parsed = chaptarrTestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json(validationErrorResponse(parsed.error));
     return;
   }
-  const { baseUrl, apiKey } = parsed.data;
-  const url = baseUrl ?? getSetting("chaptarr.baseUrl", "");
-  const key = apiKey?.trim() ? apiKey : getSetting("chaptarr.apiKey", "");
+  const { apiKey, expectedBaseUrl } = parsed.data;
+  const url = getSetting("chaptarr.baseUrl", "");
+  if (expectedBaseUrl !== undefined && expectedBaseUrl !== url) {
+    res.status(409).json({ formErrors: ["The saved Chaptarr URL changed. Reload settings before testing."] });
+    return;
+  }
+  const key = apiKey?.trim() ? apiKey : getSetting(CHAPTARR_API_KEY, "");
   if (!url || !key) {
     res.json({ ok: false, message: "Base URL and API key are required" });
     return;
   }
   const result = await testChaptarrConnection(url, key);
   res.json(result);
-});
+}));
 
-router.post("/audiobookshelf/test", async (req, res) => {
-  const parsed = integrationTestSchema.safeParse(req.body);
+router.post("/audiobookshelf/test", runtimeWork.handler(async (req, res) => {
+  const parsed = integrationTestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json(validationErrorResponse(parsed.error));
     return;
   }
-  const { baseUrl } = parsed.data;
-  const url = (baseUrl ?? getSetting("audiobookshelf.baseUrl", "")).trim();
+  const url = getSetting("audiobookshelf.baseUrl", "").trim();
   if (!url) {
     res.json({ ok: false, message: "No base URL configured" });
     return;
   }
   const result = await testAudiobookshelfServer(url);
   res.json(result);
-});
+}));
 
 // Valid preset intervals in minutes. 0 = Disabled.
 const SYNC_PRESETS_MINUTES = [0, 1, 2, 5, 10, 15, 30, 60, 120, 240, 360, 720, 1440];
@@ -249,7 +279,7 @@ type LogLevel = (typeof LEVEL_ORDER)[number];
 const isLogLevel = (v: unknown): v is LogLevel =>
   typeof v === "string" && (LEVEL_ORDER as readonly string[]).includes(v);
 
-router.get("/logs", async (req, res) => {
+router.get("/logs", runtimeWork.handler(async (req, res) => {
   const rawPage = typeof req.query["page"] === "string" ? Number(req.query["page"]) : 1;
   const page = Math.max(1, Number.isFinite(rawPage) ? rawPage : 1);
   const rawPageSize = typeof req.query["pageSize"] === "string" ? Number(req.query["pageSize"]) : 25;
@@ -294,7 +324,7 @@ router.get("/logs", async (req, res) => {
     pageInfo: { page, pageSize, pages, total }
   };
   res.json(response);
-});
+}));
 
 router.get("/about", (_req, res) => {
   // Read the database's actual PRAGMA user_version rather than the code's

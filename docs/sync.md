@@ -51,7 +51,7 @@ Each profile can optionally narrow a source before sync processing begins:
 | Source | User setting | Behaviour |
 |---|---|---|
 | Hardcover | `Import List` | Optional. `Disabled` means all Hardcover user books. When a list is selected, ShelfBridge fetches the full library, fetches the user's lists, and only processes user books whose Hardcover book ID is present in that selected list. Local Hardcover-only rows outside the selected list are pruned so old full-library syncs do not keep those books visible. |
-| Goodreads | `Import Shelf` | Optional. `Disabled` means the standard Goodreads shelves (`read`, `currently-reading`, `to-read`, `did-not-finish`). When a shelf is selected, ShelfBridge only fetches that RSS shelf and ignores books outside it during Goodreads enrichment/status sync. |
+| Goodreads | `Import Shelf` | Optional. `Disabled` imports the full Goodreads library. Selecting a shelf limits Goodreads enrichment and membership checks to that shelf. |
 
 These filters are separate from mappings. An `Import List` or `Import Shelf`
 controls which source books enter the sync at all. The optional `Send to Shelf`
@@ -291,27 +291,48 @@ no other cache row references it and the file path is inside
 
 ## Goodreads
 
-Goodreads has no official API. ShelfBridge uses public RSS shelf feeds
-(`https://www.goodreads.com/review/list_rss/{userId}?shelf={shelf}&per_page=200&page={page}`).
-All access is read-only — nothing is ever written back to Goodreads.
+ShelfBridge reads signed-in Goodreads shelf pages over HTTPS. The connection
+uses one browser session saved under **Settings → Goodreads**. For each tracked
+profile, **Users → Goodreads** keeps the Goodreads ID or slug, optional import
+shelf, and shelf mappings. The signed-in account can differ from the tracked
+account when Goodreads lets it view that member's shelves.
 
-Connection tests fetch the public RSS feed and, when the channel title exposes a
-display name, store that parsed name on the Goodreads connection for display in
-the user detail page. The supplied user ID or profile slug remains the stable
-identifier used for future fetches.
+Open **Settings → Goodreads → Connect Goodreads** from an HTTPS connection
+or a listener bound explicitly to loopback. For HTTPS through a reverse proxy, set
+`SHELFBRIDGE_GOODREADS_TRUSTED_PROXY` to its connection IP, configure it to set
+`X-Forwarded-Proto: https`, and enable **Trust Proxy** under **Settings → General**.
+See [deployment](deployment.md#goodreads-sign-in).
+Sign in in the temporary browser and select **Save connection**. ShelfBridge
+checks that the browser is signed in and can access each configured Goodreads
+import shelf before replacing the saved session. Cancelling
+or failing verification keeps the earlier session. **Reconnect Goodreads** can
+be used when Goodreads asks for sign-in again.
+
+The Docker image opens Chromium on a temporary virtual display for sign-in.
+ShelfBridge waits for a visible sign-in form and reports blocked pages. If a
+later page is blocked, use **Back** to return to sign-in. Saving, cancelling, or
+leaving the window open for ten minutes closes the browser and stops verification. Scheduled sync reads Goodreads over HTTPS using
+the encrypted saved session. Manual session setup remains available in Settings.
+Goodreads access is read-only.
 
 ### Goodreads Enrichment
 
-The enrichment step runs at the end of each sync, after Grimmory-only book upserts.
-It fetches all four mandatory shelves — `read`, `currently-reading`, `to-read`,
-`did-not-finish` — paginated at 200 items per request.
+ShelfBridge reads the configured import shelf or the full library, with up to
+100 books per page. The full-library import uses the All view for membership
+and reads the separate exclusive shelf pages if the All view does not expose
+the tracked member's read state.
 
-Fields parsed from each RSS entry:
+Each book includes the Goodreads ID and link, title, author, ISBN-10 and
+ISBN-13, cover, and series name and position where supplied. ShelfBridge also
+imports the tracked member's personal rating, read date, and
+updated date where available. Month-only read dates keep that precision.
 
-- `book_id`, `title`, `author_name`
-- `isbn`, `isbn13`
-- `user_shelves`, `user_rating`, `user_read_at`, `user_date_added`, `pubDate`
-- `book_large_image_url`, `book_medium_image_url`, `book_small_image_url`
+ShelfBridge verifies the member and selected shelf, checks the reported total
+on each page, and requires all expected rows with distinct book IDs. An
+incomplete fetch leaves imported Goodreads memberships intact and other
+integrations continue. A complete named shelf can remove only local
+memberships last recorded for that shelf. A complete All view can remove
+memberships across that profile. Book identities stay available for matching.
 
 **Match priority** against existing `book_sources` rows (in order):
 
@@ -332,8 +353,7 @@ On a successful match the following columns are written to the
 - `goodreads_match_type` — which of the four match strategies succeeded
 - `goodreads_book_link` — the Goodreads book page URL
 
-If the matched book has no cover, the Goodreads `book_large_image_url` is passed
-to `ensureCoverCached` and `book_sources.cover_cache_path` is updated.
+When a Goodreads cover is available, ShelfBridge queues it for the cover cache.
 
 ### Goodreads Status Sync
 
@@ -354,37 +374,26 @@ detect changes and write the new status to Grimmory.
 
 If a Goodreads rating is present, differs from Grimmory, and Goodreads is not
 older than Grimmory, it is also written to Grimmory via
-`PUT /api/v1/app/books/:id/rating`. Goodreads uses a 5-point scale, which
-matches Grimmory's current write API.
+`PUT /api/v1/app/books/:id/rating`. ShelfBridge converts Goodreads' five-point scale to Grimmory's ten-point API scale.
 
 Goodreads status and rating writes are one-way, but still freshness-aware. When
-Goodreads and Grimmory differ, ShelfBridge compares the Goodreads RSS update time
-(`pubDate`, falling back to `user_read_at` or `user_date_added`) with Grimmory
-`lastReadTime`. If Grimmory is newer, ShelfBridge skips the Goodreads write and
-keeps the Grimmory value because there is no reverse write path back to Goodreads.
+Goodreads and Grimmory differ, ShelfBridge compares the available Goodreads update time with
+Grimmory `lastReadTime`. ShelfBridge keeps the Grimmory value if Grimmory is
+newer or if Grimmory has a timestamp and the Goodreads update time is unknown.
+Read dates are stored independently of update times.
 
 ### Goodreads Shelf Discovery
 
-Custom (non-mandatory) shelf names are discovered by fetching `shelf=all`, which
-returns every book the user has shelved regardless of which exclusive shelf it is
-on. The `user_shelves` field in each RSS item is split on commas to collect all
-shelf names, and mandatory shelves are filtered out. If `shelf=all` returns no
-books (not supported), the fallback fetches mandatory shelves instead.
-
-Discovery is triggered from the Goodreads tab on the user detail page ("Refresh
-Shelves"). The result is cached in React state for the duration of the page visit
-and auto-loaded on mount if the profile has a Goodreads connection.
+The All view sidebar lists the tracked member's custom shelves. **Refresh
+Shelves** in the user settings reloads this list. A failed refresh displays an
+error and keeps the saved mappings available.
 
 ### Goodreads Shelf Mappings
 
-Configured Goodreads custom shelf mappings are mirrored into Grimmory shelves.
-For each mapping, ShelfBridge
-fetches the Goodreads RSS shelf, matches those books to existing Grimmory-linked
-`book_sources` rows by Goodreads ID, ISBN, or normalised title, resolves the mapped
-Grimmory shelf by name, and creates it via `POST /api/v1/shelves` if it does not
-already exist. The shelf is resolved or created even when no Goodreads books can
-currently be matched to Grimmory books, so an empty mapped Grimmory shelf can be
-established before book matches are available.
+Each Goodreads-to-Grimmory mapping fetches and verifies the entire selected
+Goodreads shelf before matching books by Goodreads ID, ISBN, or normalized
+title. ShelfBridge creates the mapped Grimmory shelf if needed and adds missing
+matches. It does not remove books from Grimmory shelves.
 
 ### ID Review And Manual Grimmory ID Writes
 
@@ -490,8 +499,9 @@ also supporting Grimmory + Goodreads-only profiles. Each run:
    writes status and rating changes if needed
 9. **Records `sync_events`** for every book-level outcome
 10. **Goodreads enrichment** (after Grimmory source import, if a Goodreads connection
-    is configured): fetches all four mandatory shelves (`read`, `currently-reading`,
-    `to-read`, `did-not-finish`) via RSS, matches entries against existing `book_sources`
+    is configured): fetches the selected import shelf or the All view. If All
+    omits the tracked member's read state, ShelfBridge reads the exclusive
+    shelves for that state. It matches entries against existing `book_sources`
     rows, upserts `book_sources(source_type='goodreads')` rows, and applies Goodreads
     cover images as a last resort. When `syncGoodreadsStatusEnabled`, writes eligible
     status changes and ratings to Grimmory. Goodreads shelf → Grimmory shelf sync

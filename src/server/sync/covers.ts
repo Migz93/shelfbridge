@@ -1,3 +1,5 @@
+import { runtimeWork } from "../runtime-work.js";
+import { decryptCredential } from "../security/credentials.js";
 import { getDb, getSetting } from "../db/index.js";
 import fs from "node:fs";
 import { logger } from "../logger.js";
@@ -27,9 +29,13 @@ async function fetchGrimmoryCoverFromPath(baseUrl: string, token: string, grimmo
   const deadline = new Promise<never>((_resolve, reject) => { rejectTimeout = reject; });
   const timeout = setTimeout(() => { controller.abort(); rejectTimeout(new Error("Grimmory cover download timed out")); }, 15000);
   try {
-    return await Promise.race([(async () => {
+    return await Promise.race([runtimeWork.track((async () => {
       const res = await fetchIntegration(url, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
-      if (!res.ok) { logger.warn("Grimmory cover fetch non-OK", { grimmoryBookId, status: res.status, url }); return null; }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        logger.warn("Grimmory cover fetch non-OK", { grimmoryBookId, status: res.status, url });
+        return null;
+      }
       const reader = res.body?.getReader();
       if (!reader) return null;
       const chunks: Buffer[] = [];
@@ -49,7 +55,7 @@ async function fetchGrimmoryCoverFromPath(baseUrl: string, token: string, grimmo
       const contentType = res.headers.get("content-type") ?? "";
       if (!contentType.startsWith("image/") && !looksLikeImage(data)) { logger.warn("Grimmory cover response is not an image", { grimmoryBookId, contentType, url }); return null; }
       return data;
-    })(), deadline]);
+    })()), deadline]);
   } catch (err) {
     logger.warn(controller.signal.aborted ? "Grimmory cover fetch timed out" : "Grimmory cover fetch failed", {
       grimmoryBookId, url, ...(controller.signal.aborted ? { timeoutMs: 15000 } : { error: err instanceof Error ? err.message : String(err) })
@@ -196,7 +202,7 @@ export async function refreshStaleGrimmoryCovers(): Promise<void> {
       `).get(profileId) as { base_url: string | null; username: string; password: string } | undefined;
       const baseUrl = conn?.base_url || getSetting("grimmory.baseUrl", "");
       if (!conn || !baseUrl) { logger.warn("ImageCache: no Grimmory connection available for cover refresh", { profileId }); continue; }
-      const password = conn.password;
+      const password = decryptCredential(db, "grimmory.password", profileId, conn.password);
       if (!password) { logger.warn("ImageCache: no Grimmory password available for cover refresh", { profileId }); continue; }
       const token = await getGrimmoryToken(baseUrl, conn.username, password);
       if (!token) { logger.warn("ImageCache: Grimmory login failed, skipping cover refresh", { profileId }); continue; }

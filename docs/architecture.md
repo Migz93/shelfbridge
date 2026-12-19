@@ -159,7 +159,7 @@ migration:
 | `profiles` | One row per user; display name, enabled flag |
 | `grimmory_connections` | Per-profile Grimmory credentials and connection status |
 | `hardcover_connections` | Per-profile Hardcover API token, resolved username, and connection status |
-| `goodreads_connections` | Per-profile Goodreads user ID, parsed RSS display name, enabled flag, and connection status |
+| `goodreads_connections` | Per-profile Goodreads user ID, display name from the shelf page, enabled flag, and connection status |
 | `audiobookshelf_connections` | Per-profile Audiobookshelf enabled flag, API key, and connection status |
 | `sync_settings` | Per-profile sync toggles, source-tag setting, and schedule configuration |
 | `shelf_mappings` | Maps Hardcover lists or Goodreads custom shelves to Grimmory shelves; `source` field distinguishes `'hardcover'` from `'goodreads'`; includes `source_list_id`, `source_list_name`, and cached `grimmory_shelf_id` |
@@ -178,14 +178,23 @@ migration:
 ## Auth And Setup
 
 ShelfBridge protects the web UI, REST API, and cached image route with a local
-admin password. Password hashes are derived with `scrypt` and sessions are stored
-server-side in `auth_sessions`; the browser receives a signed, HTTP-only,
+admin password. Password hashes are derived with salted scrypt. Session IDs are
+hashed in `auth_sessions` and the browser receives a signed, HTTP-only,
 SameSite cookie.
 
-Third-party credentials — Grimmory passwords and refresh tokens, Hardcover API
-tokens, Audiobookshelf per-user API keys, and Chaptarr's global API key — are
-stored as plaintext in the local application database. They are never returned
-by the API and the logging formatter redacts credential-shaped metadata.
+ShelfBridge encrypts stored Grimmory passwords and legacy refresh-token values,
+Hardcover tokens, Audiobookshelf per-user API keys, and the global Chaptarr API key
+using AES-256-GCM. Each write uses a fresh nonce. Authentication binds the
+ciphertext to its field and profile or global setting. Grimmory access tokens
+are used in memory. The API returns connection metadata, and the logging
+formatter redacts credential-shaped metadata.
+
+The integration key is generated once and stored in the same SQLite database.
+This prevents plaintext from appearing in routine inspection of credential
+columns and keeps a consistent database backup self-contained. A full database
+copy contains both the key and encrypted credentials and must be protected as
+sensitive data. The cookie signing key is separate from the integration key.
+See [credential backup and restore](deployment.md#credential-backup-and-restore).
 
 Configured integration URLs must use HTTP or HTTPS and cannot contain embedded
 credentials. Outbound integration requests disable automatic redirects, so an
@@ -266,10 +275,10 @@ has a Hardcover API token (the list mapping section is hidden when
 The Goodreads tab has Sync Read State and Sync Shelves toggles plus a custom
 shelf ↔ Grimmory shelf mapping section that mirrors the Hardcover layout.
 
-Connection test endpoints accept credentials in the request body so the UI can
-test form values without requiring a save-first round trip. Successful Hardcover
-tests store the resolved Hardcover username. Successful Goodreads tests attempt
-to parse and store a display name from the public RSS channel title.
+Connection tests can accept form values before the profile is saved. Successful
+Hardcover tests store the resolved Hardcover username. Goodreads tests use the
+saved global session to open the tracked user's All shelf and read the display
+name from its page title. A successful test of the saved user ID stores that name.
 
 ### Books And Identity
 

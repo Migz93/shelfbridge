@@ -13,3 +13,4 @@ services:
       - TZ=UTC
     network_mode: bridge
     restart: unless-stopped
+    stop_grace_period: 60s

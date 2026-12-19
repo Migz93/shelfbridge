@@ -18,18 +18,20 @@ export function pruneGrimmoryUserStatesMissingFromFetch(db: Db, profileId: numbe
   pruneUserStates(db, profileId, "grimmory", fetchedIds, snapshotStatus, (alias) => `CAST(${alias}.external_id AS INTEGER)`, "Grimmory");
 }
 
-export function pruneGoodreadsUserStatesMissingFromFetch(db: Db, profileId: number, fetchedIds: Set<string>, snapshotStatus: SourceSnapshotStatus): void {
-  pruneUserStates(db, profileId, "goodreads", fetchedIds, snapshotStatus, (alias) => `${alias}.external_id`, "Goodreads");
+export function pruneGoodreadsUserStatesMissingFromFetch(
+  db: Db, profileId: number, fetchedIds: Set<string>, snapshotStatus: SourceSnapshotStatus, shelf: string | null = null
+): void {
+  pruneUserStates(db, profileId, "goodreads", fetchedIds, snapshotStatus, (alias) => `${alias}.external_id`, "Goodreads", shelf);
 }
 
-function pruneUserStates(db: Db, profileId: number, sourceType: string, fetchedIds: Set<string | number>, snapshotStatus: SourceSnapshotStatus, qualifyId: (alias: "stale_source" | "live_source") => string, sourceName: string): void {
+function pruneUserStates(db: Db, profileId: number, sourceType: string, fetchedIds: Set<string | number>, snapshotStatus: SourceSnapshotStatus, qualifyId: (alias: "stale_source" | "live_source") => string, sourceName: string, goodreadsShelf: string | null = null): void {
   if (!canPruneSnapshot(profileId, sourceName, fetchedIds.size, snapshotStatus)) return;
   stageFetchedIds(db, fetchedIds);
   const staleSourceIdSql = qualifyId("stale_source");
   const liveSourceIdSql = qualifyId("live_source");
   const result = db.prepare(`
     DELETE FROM user_book_states
-    WHERE profile_id = ? AND source_type = ? AND book_id IN (
+    WHERE profile_id = ? AND source_type = ? AND (? IS NULL OR goodreads_shelf = ?) AND book_id IN (
       SELECT book_id FROM book_sources AS stale_source
       WHERE stale_source.source_type = ? AND stale_source.source_instance_id = ?
         AND CAST(${staleSourceIdSql} AS TEXT) NOT IN (SELECT id FROM shelfbridge_fetched_ids)
@@ -40,7 +42,7 @@ function pruneUserStates(db: Db, profileId: number, sourceType: string, fetchedI
             AND CAST(${liveSourceIdSql} AS TEXT) IN (SELECT id FROM shelfbridge_fetched_ids)
         )
     )
-  `).run(profileId, sourceType, sourceType, profileId, sourceType, profileId);
+  `).run(profileId, sourceType, goodreadsShelf, goodreadsShelf, sourceType, profileId, sourceType, profileId);
   if (result.changes > 0) logger.info(`Pruned ${sourceName} user states missing from fetched library`, { profileId, deleted: result.changes });
 }
 

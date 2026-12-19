@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { UnsafeIntegrationUrlError, validateIntegrationUrl, validateOutboundUrl } from "./security/outbound.js";
+import { UnsafeIntegrationUrlError, validateIntegrationUrl } from "./security/outbound.js";
 
 export function parsePositiveId(value: string | undefined): number | null {
   if (value === undefined || !/^\d+$/.test(value)) return null;
@@ -8,26 +8,6 @@ export function parsePositiveId(value: string | undefined): number | null {
 }
 
 const conflictStrategySchema = z.enum(["latest_wins", "grimmory_wins", "hardcover_wins"]);
-
-const suppliedOutboundUrlSchema = z.string().transform((value, context) => {
-  try {
-    return validateOutboundUrl(value);
-  } catch (error) {
-    context.addIssue({
-      code: "custom",
-      message: error instanceof UnsafeIntegrationUrlError ? error.message : "Integration URL must be valid"
-    });
-    return z.NEVER;
-  }
-});
-
-// Test buttons submit their current form value even when it is blank. Preserve
-// the route-level "not configured" response in that case while still rejecting
-// any non-blank URL that violates the outbound request policy.
-const optionalSuppliedOutboundUrlSchema = z.preprocess(
-  (value) => typeof value === "string" && !value.trim() ? undefined : value,
-  suppliedOutboundUrlSchema.optional()
-);
 
 // Saved integration URLs may be blank to clear a configured value. Non-blank
 // values still use the same URL policy as every outbound integration request.
@@ -48,6 +28,20 @@ const integrationSettingsSchema = z.object({
   addMenuLink: z.boolean().optional()
 }).strict();
 
+const goodreadsSessionCookieSchema = z.string()
+  .transform((value, context) => {
+    const cookie = value.replace(/^\s*cookie:\s*/i, "").trim();
+    if (value && !cookie) {
+      context.addIssue({ code: "custom", message: "Paste the Goodreads Cookie request header from a signed-in browser." });
+      return z.NEVER;
+    }
+    return cookie;
+  })
+  .refine(
+    (value) => !value || (value.length <= 16_384 && !/[\r\n]/.test(value) && value.split(";").every((pair) => /^[^=;\s:]+=[\x20-\x7e]*$/.test(pair.trim()))),
+    "Paste the Goodreads Cookie request header from a signed-in browser."
+  );
+
 export const settingsPatchSchema = z.object({
   general: z.object({ trustProxy: z.boolean().optional() }).strict().optional(),
   grimmory: integrationSettingsSchema.optional(),
@@ -58,7 +52,8 @@ export const settingsPatchSchema = z.object({
     conflictStrategy: conflictStrategySchema.optional()
   }).strict().optional(),
   chaptarr: integrationSettingsSchema.extend({ apiKey: z.string().optional() }).optional(),
-  audiobookshelf: integrationSettingsSchema.optional()
+  audiobookshelf: integrationSettingsSchema.optional(),
+  goodreads: z.object({ sessionCookie: goodreadsSessionCookieSchema.optional() }).strict().optional()
 }).strict();
 
 export const syncRunSchema = z.object({
@@ -66,18 +61,19 @@ export const syncRunSchema = z.object({
   dryRun: z.boolean().optional()
 }).strict();
 
-export const integrationTestSchema = z.object({
-  baseUrl: optionalSuppliedOutboundUrlSchema
-}).strict();
+export const integrationTestSchema = z.object({}).strict();
 
 export const chaptarrTestSchema = integrationTestSchema.extend({
-  apiKey: z.string().optional()
+  apiKey: z.string().optional(),
+  expectedBaseUrl: z.string().min(1).optional()
+}).refine(({ apiKey, expectedBaseUrl }) => !apiKey?.trim() || expectedBaseUrl !== undefined, {
+  path: ["expectedBaseUrl"],
+  message: "The expected saved Chaptarr URL is required when testing a new API key"
 });
 
 export const profileGrimmoryTestSchema = z.object({
   username: z.string().optional(),
-  password: z.string().optional(),
-  baseUrl: optionalSuppliedOutboundUrlSchema
+  password: z.string().optional()
 }).strict();
 
 export const profileHardcoverTestSchema = z.object({ apiToken: z.string().optional() }).strict();

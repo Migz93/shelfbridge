@@ -160,12 +160,11 @@ The split is canonical, not just presentational. If ShelfBridge sees both a
 book-ish variant and an audiobook variant for the same underlying work, they can
 exist as two separate `books.id` rows rather than one mixed record.
 
-Catalog rows are anchored from `book_sources` rows with `source_type` in
-`grimmory`, `hardcover`, or `goodreads`. Chaptarr rows are deliberately excluded
-from the catalog anchor because Chaptarr is download-state metadata, not a
-library/catalog source. A Chaptarr-only row should never create a blank book card;
-instead, Chaptarr fields are left-joined onto canonical books that already have a
-real catalog source.
+Books and Dashboard include a canonical book when it has a Grimmory or
+Hardcover `book_sources` row, or a Goodreads source row with a matching Goodreads
+user state for that book and profile. A Goodreads source retained for identity
+matching after removal from a shelf no longer anchors the catalog entry.
+Chaptarr contributes download state to books already in the catalog.
 
 The Books page filter bar has six labeled rows (three on the left, three on
 the right):
@@ -173,8 +172,9 @@ the right):
 - **Sources** — **Hardcover**, **Goodreads**, and **On Disk** chips cycle through
   include (blue) → exclude (red) → off on successive clicks. Source filters are
   evaluated at the book level: a book is "in Hardcover" if it has a `book_sources`
-  row with `source_type='hardcover'`; "in Goodreads" if it has a `goodreads_book_link`;
-  "On Disk" if it has a `book_sources` row for `grimmory` or `chaptarr`. Include
+  row with `source_type='hardcover'`; "in Goodreads" if a profile has both a
+  Goodreads link and a matching user state for the book; "On Disk" if it has
+  a `book_sources` row for `grimmory` or `chaptarr`. Include
   and exclude filters therefore apply to the entire book cluster, not just individual rows.
 - **Users** — narrows to one profile's books, but only when that profile has an
   actual imported relationship for the canonical book. Shared catalog presence

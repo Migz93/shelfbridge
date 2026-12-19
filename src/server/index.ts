@@ -1,13 +1,19 @@
-import express from "express";
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import helmet from "helmet";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
+import { CredentialStorageError } from "./security/credentials.js";
 import { registerAuthRoutes, requireAuth, sessionMiddleware } from "./auth.js";
 import { getDb, getSetting } from "./db/index.js";
 import { logger } from "./logger.js";
+import { goodreadsTrustedProxy } from "./security/goodreads-transport.js";
 import { createGlobalRateLimiter } from "./rate-limit.js";
-import { initScheduler } from "./scheduler.js";
+import { initScheduler, scheduler } from "./scheduler.js";
+import { registerShutdown } from "./shutdown.js";
+import { runtimeWork } from "./runtime-work.js";
+import { shutdownGoodreadsBrowser } from "./sync/goodreads-browser.js";
+import { closeOutboundDispatchers } from "./security/outbound.js";
 import settingsRouter from "./routes/settings.js";
 import profilesRouter from "./routes/profiles.js";
 import booksRouter from "./routes/books.js";
@@ -20,6 +26,19 @@ const PORT = parseInt(process.env["PORT"] ?? "3000", 10);
 const IS_PROD = process.env["NODE_ENV"] === "production";
 
 const app = express();
+let stopping = false;
+const rejectDuringShutdown: RequestHandler = (_req, res, next) => {
+  if (stopping) {
+    res.setHeader("Connection", "close");
+    res.status(503).json({ error: "Server is shutting down." });
+    return;
+  }
+  next();
+};
+app.use(rejectDuringShutdown);
+const listenerAddress = process.env["SHELFBRIDGE_BIND_ADDRESS"]?.trim() || undefined;
+app.set("listener address", listenerAddress);
+app.set("goodreads trusted proxy", goodreadsTrustedProxy(process.env["SHELFBRIDGE_GOODREADS_TRUSTED_PROXY"]?.trim()));
 
 // Enable when configured for reverse-proxy deployments. Trust only a single
 // proxy hop so forwarded headers are honored without accepting arbitrary chains.
@@ -58,6 +77,7 @@ logger.info("Transport security policy configured for plain-HTTP deployment", {
   hsts: false
 });
 app.use(express.json());
+app.use(rejectDuringShutdown);
 app.use(sessionMiddleware);
 // Applies to every route. Built assets, cached images and the favicon are exempt
 // from the count (see rate-limit.ts); /images still requires a session.
@@ -97,6 +117,16 @@ app.use("/api/dashboard", requireAuth, dashboardRouter);
 app.use("/api/history", requireAuth, historyRouter);
 app.use("/api/sync", requireAuth, syncRouter);
 
+const handleCredentialStorageError: ErrorRequestHandler = (err, _req, res, next) => {
+  if (!(err instanceof CredentialStorageError) || res.headersSent) {
+    next(err);
+    return;
+  }
+  logger.warn(err.message);
+  res.status(500).json({ error: err.message });
+};
+app.use("/api", handleCredentialStorageError);
+
 // Health check
 app.get("/api/health", (_req, res) => { res.json({ ok: true }); });
 
@@ -109,6 +139,24 @@ if (IS_PROD) {
   });
 }
 
-app.listen(PORT, () => {
+const server = app.listen({ port: PORT, host: listenerAddress }, () => {
   logger.info(`ShelfBridge listening on port ${PORT}`, { port: PORT, env: process.env["NODE_ENV"] });
+});
+
+
+registerShutdown({
+  server,
+  stop: async () => {
+    stopping = true;
+    await Promise.all([scheduler.stop(), shutdownGoodreadsBrowser()]);
+  },
+  close: async () => {
+    await runtimeWork.drain();
+    await closeOutboundDispatchers();
+    db.close();
+    await new Promise<void>(resolve => {
+      logger.once("finish", resolve);
+      logger.end();
+    });
+  }
 });

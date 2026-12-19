@@ -1,3 +1,5 @@
+import { runtimeWork } from "../runtime-work.js";
+import { CredentialStorageError, decryptCredential, encryptCredential, readGoodreadsSessionRevision } from "../security/credentials.js";
 import { Router } from "express";
 import { getDb, getSetting } from "../db/index.js";
 import { HARDCOVER_PERSONAL_ACCESS_TOKEN_PREFIX } from "../../shared/hardcover.js";
@@ -204,6 +206,7 @@ function buildProfileSummary(profileId: number): ProfileSummary | null {
     grimmoryStatus: (grimmory?.status as ProfileSummary["grimmoryStatus"]) ?? "missing",
     hardcoverStatus: (hardcover?.status as ProfileSummary["hardcoverStatus"]) ?? "missing",
     goodreadsLinked: Boolean(goodreads?.enabled),
+    goodreadsStatus: goodreads?.enabled ? goodreads.status as ConnectionStatus : "missing",
     syncEnabled: Boolean(syncSettings?.schedule_enabled),
     lastSyncAt: lastRun?.started_at ?? null,
     lastSyncStatus: (lastRun?.status as ProfileSummary["lastSyncStatus"]) ?? null,
@@ -241,6 +244,19 @@ router.get("/:id", (req, res) => {
     lastSuccessAt: absConn.last_success_at,
   } : null;
 
+  let hardcoverStatus = (hardcover?.status ?? "missing") as ConnectionStatus;
+  let usesLegacyHardcoverToken = false;
+  if (hardcover) {
+    try {
+      const token = decryptCredential(db, "hardcover.apiToken", id, hardcover.api_token);
+      usesLegacyHardcoverToken = !token.trim().startsWith(HARDCOVER_PERSONAL_ACCESS_TOKEN_PREFIX);
+    } catch (err) {
+      if (!(err instanceof CredentialStorageError)) throw err;
+      // Leave the profile editor available so the stored token can be replaced.
+      hardcoverStatus = "failed";
+    }
+  }
+
   const profile: Profile = {
     id: p.id,
     displayName: p.display_name,
@@ -257,12 +273,12 @@ router.get("/:id", (req, res) => {
     hardcover: hardcover ? {
       id: hardcover.id,
       hardcoverUsername: hardcover.hardcover_username,
-      usesLegacyToken: !hardcover.api_token.trim().startsWith(HARDCOVER_PERSONAL_ACCESS_TOKEN_PREFIX),
+      usesLegacyToken: usesLegacyHardcoverToken,
       syncListId: hardcover.sync_list_id ? parseInt(hardcover.sync_list_id, 10) : null,
       syncListName: hardcover.sync_list_name,
       targetShelfName: hardcover.target_shelf_name,
       ownedImportEnabled: Boolean(hardcover.owned_import_enabled),
-      status: hardcover.status as ConnectionStatus,
+      status: hardcoverStatus,
       lastTestedAt: hardcover.last_tested_at,
       lastSuccessAt: hardcover.last_success_at
     } : null,
@@ -318,7 +334,7 @@ router.post("/", (req, res) => {
 });
 
 // PATCH /api/profiles/:id
-router.patch("/:id", async (req, res) => {
+router.patch("/:id", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) {
     res.status(400).json({ error: "Invalid profile id" });
@@ -337,6 +353,13 @@ router.patch("/:id", async (req, res) => {
     return;
   }
 
+  const grimmoryPassword = body.grimmory?.password === undefined
+    ? undefined : encryptCredential(db, "grimmory.password", id, body.grimmory.password);
+  const hardcoverToken = body.hardcover?.enabled === false || body.hardcover?.apiToken === undefined
+    ? undefined : encryptCredential(db, "hardcover.apiToken", id, body.hardcover.apiToken);
+  const audiobookshelfKey = body.audiobookshelf?.enabled === false || body.audiobookshelf?.apiKey === undefined
+    ? undefined : encryptCredential(db, "audiobookshelf.apiKey", id, body.audiobookshelf.apiKey);
+
   if (body.displayName !== undefined) {
     db.prepare("UPDATE profiles SET display_name = ? WHERE id = ?").run(body.displayName, id);
   }
@@ -351,7 +374,7 @@ router.patch("/:id", async (req, res) => {
       const updates: string[] = [];
       const vals: unknown[] = [];
       if (g.username !== undefined) { updates.push("username = ?"); vals.push(g.username); }
-      if (g.password !== undefined) { updates.push("password = ?"); vals.push(g.password); }
+      if (grimmoryPassword !== undefined) { updates.push("password = ?"); vals.push(grimmoryPassword); }
       if (g.baseUrl !== undefined) { updates.push("base_url = ?"); vals.push(validateIntegrationUrl(g.baseUrl)); }
       if (updates.length) {
         updates.push("status = 'untested'");
@@ -360,7 +383,7 @@ router.patch("/:id", async (req, res) => {
       }
     } else {
       db.prepare(`INSERT INTO grimmory_connections (profile_id, username, password, base_url) VALUES (?, ?, ?, ?)`)
-        .run(id, g.username ?? "", g.password ?? "", g.baseUrl === undefined ? "" : validateIntegrationUrl(g.baseUrl));
+        .run(id, g.username ?? "", grimmoryPassword ?? "", g.baseUrl === undefined ? "" : validateIntegrationUrl(g.baseUrl));
     }
     logger.info("Updated Grimmory connection", { profileId: id });
   }
@@ -383,7 +406,7 @@ router.patch("/:id", async (req, res) => {
     if (existing) {
       const updates: string[] = [];
       const vals: unknown[] = [];
-      if (h.apiToken !== undefined) { updates.push("api_token = ?", "status = 'untested'"); vals.push(h.apiToken); }
+      if (hardcoverToken !== undefined) { updates.push("api_token = ?", "status = 'untested'"); vals.push(hardcoverToken); }
       if (h.syncListId !== undefined) { updates.push("sync_list_id = ?"); vals.push(h.syncListId ? String(h.syncListId) : null); }
       if (h.syncListName !== undefined) { updates.push("sync_list_name = ?"); vals.push(h.syncListName?.trim() || null); }
       if (h.targetShelfName !== undefined) { updates.push("target_shelf_name = ?"); vals.push(h.targetShelfName?.trim() || null); }
@@ -393,14 +416,14 @@ router.patch("/:id", async (req, res) => {
         db.prepare(`UPDATE hardcover_connections SET ${updates.join(", ")} WHERE profile_id = ?`).run(...vals);
       }
     } else {
-      if (!h.apiToken) {
+      if (!hardcoverToken) {
         res.status(400).json({ error: "Hardcover API token is required to enable Hardcover" });
         return;
       }
       db.prepare(`
         INSERT INTO hardcover_connections (profile_id, api_token, sync_list_id, sync_list_name, target_shelf_name, owned_import_enabled)
         VALUES (?, ?, ?, ?, ?, ?)
-      `).run(id, h.apiToken ?? "", h.syncListId ? String(h.syncListId) : null, h.syncListName?.trim() || null, h.targetShelfName?.trim() || null, h.ownedImportEnabled ? 1 : 0);
+      `).run(id, hardcoverToken, h.syncListId ? String(h.syncListId) : null, h.syncListName?.trim() || null, h.targetShelfName?.trim() || null, h.ownedImportEnabled ? 1 : 0);
     }
     logger.info("Updated Hardcover connection", { profileId: id });
     }
@@ -412,7 +435,10 @@ router.patch("/:id", async (req, res) => {
     if (existing) {
       const updates: string[] = [];
       const vals: unknown[] = [];
-      if (gr.goodreadsUserId !== undefined) { updates.push("goodreads_user_id = ?", "status = 'untested'"); vals.push(gr.goodreadsUserId); }
+      if (gr.goodreadsUserId !== undefined) {
+        updates.push("status = CASE WHEN goodreads_user_id <> ? THEN 'untested' ELSE status END", "goodreads_user_id = ?");
+        vals.push(gr.goodreadsUserId, gr.goodreadsUserId);
+      }
       if (gr.enabled !== undefined) { updates.push("enabled = ?"); vals.push(gr.enabled ? 1 : 0); }
       if (gr.syncShelfName !== undefined) { updates.push("sync_shelf_name = ?"); vals.push(gr.syncShelfName?.trim() || null); }
       if (gr.targetShelfName !== undefined) { updates.push("target_shelf_name = ?"); vals.push(gr.targetShelfName?.trim() || null); }
@@ -446,16 +472,16 @@ router.patch("/:id", async (req, res) => {
         DELETE FROM user_book_states WHERE profile_id = ? AND source_type = 'audiobookshelf'
       `).run(id);
       logger.info("Removed Audiobookshelf connection", { profileId: id });
-    } else if (abs.apiKey !== undefined) {
+    } else if (audiobookshelfKey !== undefined) {
       const existing = db.prepare("SELECT id FROM audiobookshelf_connections WHERE profile_id = ?").get(id);
       if (existing) {
         db.prepare(`
           UPDATE audiobookshelf_connections SET api_key = ?, status = 'untested' WHERE profile_id = ?
-        `).run(abs.apiKey, id);
+        `).run(audiobookshelfKey, id);
       } else {
         db.prepare(`
           INSERT INTO audiobookshelf_connections (profile_id, api_key) VALUES (?, ?)
-        `).run(id, abs.apiKey);
+        `).run(id, audiobookshelfKey);
       }
       logger.info("Updated Audiobookshelf connection", { profileId: id });
     }
@@ -488,7 +514,7 @@ router.patch("/:id", async (req, res) => {
     return;
   }
   res.json({ ok: true });
-});
+}));
 
 // DELETE /api/profiles/:id
 router.delete("/:id", (req, res) => {
@@ -506,32 +532,33 @@ router.delete("/:id", (req, res) => {
 });
 
 // GET /api/profiles/:id/hardcover/lists — proxy to Hardcover API
-router.get("/:id/hardcover/lists", async (req, res) => {
+router.get("/:id/hardcover/lists", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const db = getDb();
   const id = parseInt(req.params["id"] ?? "0", 10);
   const hc = db.prepare("SELECT api_token FROM hardcover_connections WHERE profile_id = ?").get(id) as { api_token: string } | undefined;
   if (!hc?.api_token) { res.status(400).json({ error: "Hardcover not configured" }); return; }
+  const token = decryptCredential(db, "hardcover.apiToken", id, hc.api_token);
   try {
-    const lists = await fetchHardcoverLists(hc.api_token);
+    const lists = await fetchHardcoverLists(token);
     res.json({ lists: lists.map(({ id: lid, name, slug }) => ({ id: lid, name, slug })) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
   }
-});
+}));
 
 // GET /api/profiles/:id/goodreads/shelves — scrape user's custom shelf names from Goodreads
-router.get("/:id/goodreads/shelves", async (req, res) => {
+router.get("/:id/goodreads/shelves", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const db = getDb();
   const id = parseInt(req.params["id"] ?? "0", 10);
   const gr = db.prepare("SELECT goodreads_user_id FROM goodreads_connections WHERE profile_id = ?").get(id) as { goodreads_user_id: string } | undefined;
-  if (!gr?.goodreads_user_id) { res.status(400).json({ error: "Goodreads not configured" }); return; }
+  if (!gr?.goodreads_user_id) { res.status(400).json({ formErrors: ["Goodreads not configured"] }); return; }
   try {
     const shelves = await fetchGoodreadsCustomShelves(gr.goodreads_user_id);
     res.json({ shelves });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+    res.status(502).json({ formErrors: [err instanceof Error ? err.message : "Could not read Goodreads shelves."] });
   }
-});
+}));
 
 // GET /api/profiles/:id/goodreads/shelf-mappings
 router.get("/:id/goodreads/shelf-mappings", (req, res) => {
@@ -580,21 +607,22 @@ router.post("/:id/goodreads/shelf-mappings", (req, res) => {
 });
 
 // GET /api/profiles/:id/grimmory/shelves — proxy to Grimmory API
-router.get("/:id/grimmory/shelves", async (req, res) => {
+router.get("/:id/grimmory/shelves", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const db = getDb();
   const id = parseInt(req.params["id"] ?? "0", 10);
   const gc = db.prepare("SELECT base_url, username, password FROM grimmory_connections WHERE profile_id = ?").get(id) as { base_url: string; username: string; password: string } | undefined;
   const baseUrl = gc?.base_url?.trim() || getSetting("grimmory.baseUrl", "");
   if (!baseUrl || !gc?.username || !gc?.password) { res.json({ shelves: [] }); return; }
+  const password = decryptCredential(db, "grimmory.password", id, gc.password);
   try {
-    const token = await getGrimmoryToken(baseUrl, gc.username, gc.password);
+    const token = await getGrimmoryToken(baseUrl, gc.username, password);
     if (!token) { res.json({ shelves: [] }); return; }
     const shelves = await fetchGrimmoryShelfList(baseUrl, token);
     res.json({ shelves });
   } catch {
     res.json({ shelves: [] });
   }
-});
+}));
 
 // GET /api/profiles/:id/list-mappings
 router.get("/:id/list-mappings", (req, res) => {
@@ -645,9 +673,8 @@ router.post("/:id/list-mappings", (req, res) => {
 });
 
 // POST /api/profiles/:id/test/grimmory
-// Accepts optional { username, password, baseUrl } in body — uses those directly
-// so the UI can test unsaved form values without a save-first round trip.
-router.post("/:id/test/grimmory", async (req, res) => {
+// Test credentials may be unsaved. The destination is always from saved settings.
+router.post("/:id/test/grimmory", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) { res.status(400).json({ error: "Invalid profile id" }); return; }
   const parsed = profileGrimmoryTestSchema.safeParse(req.body);
@@ -658,9 +685,9 @@ router.post("/:id/test/grimmory", async (req, res) => {
 
   const stored = db.prepare("SELECT * FROM grimmory_connections WHERE profile_id = ?").get(id) as DbGrimmory | undefined;
 
-  const baseUrl = body.baseUrl?.trim() || stored?.base_url || getSetting("grimmory.baseUrl", "");
+  const baseUrl = stored?.base_url?.trim() || getSetting("grimmory.baseUrl", "");
   const username = body.username?.trim() || stored?.username || "";
-  const password = body.password || stored?.password || "";
+  const password = body.password || decryptCredential(db, "grimmory.password", id, stored?.password ?? "");
 
   if (!baseUrl || !username || !password) {
     res.json({ ok: false, message: "Grimmory URL, username and password are all required" });
@@ -675,12 +702,12 @@ router.post("/:id/test/grimmory", async (req, res) => {
       .run(result.ok ? "connected" : "failed", now, result.ok ? now : stored.last_success_at, id);
   }
 
-  res.json(result);
-});
+  res.json({ ok: result.ok, message: result.message });
+}));
 
 // POST /api/profiles/:id/test/hardcover
 // Accepts optional { apiToken } in body.
-router.post("/:id/test/hardcover", async (req, res) => {
+router.post("/:id/test/hardcover", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) { res.status(400).json({ error: "Invalid profile id" }); return; }
   const parsed = profileHardcoverTestSchema.safeParse(req.body);
@@ -690,7 +717,7 @@ router.post("/:id/test/hardcover", async (req, res) => {
   if (!profileExists(db, id)) { res.status(404).json({ error: "Profile not found" }); return; }
 
   const stored = db.prepare("SELECT * FROM hardcover_connections WHERE profile_id = ?").get(id) as DbHardcover | undefined;
-  const token = body.apiToken ?? stored?.api_token ?? "";
+  const token = body.apiToken ?? decryptCredential(db, "hardcover.apiToken", id, stored?.api_token ?? "");
 
   if (!token.trim()) {
     res.json({ ok: false, message: "No API token provided" });
@@ -707,11 +734,11 @@ router.post("/:id/test/hardcover", async (req, res) => {
   }
 
   res.json(result);
-});
+}));
 
 // POST /api/profiles/:id/test/goodreads
 // Accepts optional { goodreadsUserId } in body.
-router.post("/:id/test/goodreads", async (req, res) => {
+router.post("/:id/test/goodreads", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) { res.status(400).json({ error: "Invalid profile id" }); return; }
   const parsed = profileGoodreadsTestSchema.safeParse(req.body);
@@ -728,21 +755,29 @@ router.post("/:id/test/goodreads", async (req, res) => {
     return;
   }
 
+  const sessionVersion = readGoodreadsSessionRevision(db);
   const result = await testGoodreadsUser(userId);
+  if (readGoodreadsSessionRevision(db) !== sessionVersion) {
+    res.json({ ok: false, message: "The Goodreads session changed. Run the connection test again." });
+    return;
+  }
 
-  if (stored) {
+  if (stored && stored.goodreads_user_id === userId) {
     const now = new Date().toISOString();
-    const username = result.ok ? result.username ?? null : stored.goodreads_username;
-    db.prepare("UPDATE goodreads_connections SET status = ?, last_tested_at = ?, last_success_at = ?, goodreads_username = ? WHERE profile_id = ?")
-      .run(result.ok ? "connected" : "failed", now, result.ok ? now : stored.last_success_at, username, id);
+    db.prepare(`
+      UPDATE goodreads_connections
+      SET status = ?, last_tested_at = ?,
+          last_success_at = COALESCE(?, last_success_at), goodreads_username = COALESCE(?, goodreads_username)
+      WHERE profile_id = ? AND goodreads_user_id = ?
+    `).run(result.ok ? "connected" : "failed", now, result.ok ? now : null, result.username ?? null, id, userId);
   }
 
   res.json(result);
-});
+}));
 
 // POST /api/profiles/:id/test/audiobookshelf
 // Accepts optional { apiKey } in body.
-router.post("/:id/test/audiobookshelf", async (req, res) => {
+router.post("/:id/test/audiobookshelf", runtimeWork.handler<{ id: string }>(async (req, res) => {
   const id = parsePositiveId(req.params["id"]);
   if (id === null) { res.status(400).json({ error: "Invalid profile id" }); return; }
   const parsed = profileAudiobookshelfTestSchema.safeParse(req.body);
@@ -752,7 +787,7 @@ router.post("/:id/test/audiobookshelf", async (req, res) => {
   if (!profileExists(db, id)) { res.status(404).json({ error: "Profile not found" }); return; }
 
   const stored = db.prepare("SELECT * FROM audiobookshelf_connections WHERE profile_id = ?").get(id) as DbAudiobookshelf | undefined;
-  const apiKey = body.apiKey ?? stored?.api_key ?? "";
+  const apiKey = body.apiKey ?? decryptCredential(db, "audiobookshelf.apiKey", id, stored?.api_key ?? "");
   const baseUrl = (getSetting("audiobookshelf.baseUrl", "")).trim();
 
   if (!apiKey.trim()) {
@@ -777,7 +812,7 @@ router.post("/:id/test/audiobookshelf", async (req, res) => {
   }
 
   res.json(result);
-});
+}));
 
 // ─── Internal DB row types ─────────────────────────────────────────────────────
 

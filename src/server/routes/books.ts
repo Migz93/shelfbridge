@@ -1,3 +1,5 @@
+import { runtimeWork } from "../runtime-work.js";
+import { decryptCredential } from "../security/credentials.js";
 import { Router } from "express";
 import { getDb, getSetting } from "../db/index.js";
 import type {
@@ -378,6 +380,7 @@ function matchesAction(
   idReviewBookIds: Set<number>,
   probableDuplicateIds: Set<number>,
   grimmoryBookIds: Set<number>,
+  goodreadsBookIds: Set<number>,
   chaptarrMonitoredBookIds: Set<number>,
   chaptarrHasFileBookIds: Set<number>,
   activeChaptarrIdMismatchBookIds: Set<number>,
@@ -392,7 +395,7 @@ function matchesAction(
     case "probable-duplicates":
       return probableDuplicateIds.has(row.book_id);
     case "add-to-chaptarr":
-      return (row.hardcover_book_id !== null || row.goodreads_book_link !== null)
+      return (row.hardcover_book_id !== null || goodreadsBookIds.has(row.book_id))
         && !chaptarrMonitoredBookIds.has(row.book_id)
         && !chaptarrHasFileBookIds.has(row.book_id);
     case "grab-in-chaptarr":
@@ -444,7 +447,7 @@ function matchesFilters(row: DbBookRow, opts: {
     if (!row.has_any_ubs) return false;
   }
   if (opts.excludedProfileIds.includes(row.profile_id)) return false;
-  if (opts.action && !matchesAction(row, opts.action, opts.idReviewBookIds, opts.probableDuplicateIds, opts.grimmoryBookIds, opts.chaptarrMonitoredBookIds, opts.chaptarrHasFileBookIds, opts.activeChaptarrIdMismatchBookIds, opts.absRuntimeMismatchBookIds)) return false;
+  if (opts.action && !matchesAction(row, opts.action, opts.idReviewBookIds, opts.probableDuplicateIds, opts.grimmoryBookIds, opts.goodreadsBookIds, opts.chaptarrMonitoredBookIds, opts.chaptarrHasFileBookIds, opts.activeChaptarrIdMismatchBookIds, opts.absRuntimeMismatchBookIds)) return false;
   if (opts.chaptarr && !matchesChaptarrPresence(row.book_id, opts.chaptarr, opts.chaptarrPresentBookIds)) return false;
   if (opts.includedSources.length > 0 && !opts.includedSources.some((s) => matchesSource(row, s, opts.hardcoverBookIds, opts.goodreadsBookIds, opts.onDiskBookIds))) return false;
   if (opts.excludedSources.some((s) => matchesSource(row, s, opts.hardcoverBookIds, opts.goodreadsBookIds, opts.onDiskBookIds))) return false;
@@ -686,7 +689,13 @@ function fetchRows(bookIds?: number[]): DbBookRow[] {
     WITH all_books AS (
       SELECT DISTINCT book_id FROM book_sources
       WHERE book_id IS NOT NULL
-        AND source_type IN ('grimmory', 'hardcover', 'goodreads')
+        AND (
+          source_type IN ('grimmory', 'hardcover')
+          OR (source_type = 'goodreads' AND EXISTS (
+            SELECT 1 FROM user_book_states
+            WHERE book_id = book_sources.book_id AND profile_id = book_sources.source_instance_id AND source_type = 'goodreads'
+          ))
+        )
         ${bookIdFilter}
     ),
     book_profile AS (
@@ -730,7 +739,7 @@ function fetchRows(bookIds?: number[]): DbBookRow[] {
       hc_src.hardcover_slug AS book_hardcover_slug,
       -- Goodreads source (book-level)
       gr_src.external_id     AS goodreads_book_id,
-      gr_src.goodreads_book_link,
+      CASE WHEN gr_ubs.id IS NOT NULL THEN gr_src.goodreads_book_link END AS goodreads_book_link,
       gr_src.isbn13          AS goodreads_isbn13,
       gr_src.isbn10          AS goodreads_isbn10,
       gr_src.external_id     AS book_goodreads_book_id,
@@ -931,7 +940,7 @@ router.get("/", (req, res) => {
 
   const passesPresence = (row: DbBookRow) =>
     (!chaptarr || matchesChaptarrPresence(row.book_id, chaptarr, chaptarrPresentBookIds)) &&
-    (!action || matchesAction(row, action, idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds));
+    (!action || matchesAction(row, action, idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds));
   const passesSource = (row: DbBookRow) =>
     (includedSources.length === 0 || includedSources.some((s) => matchesSource(row, s, hardcoverBookIds, goodreadsBookIds, onDiskBookIds))) &&
     !excludedSources.some((s) => matchesSource(row, s, hardcoverBookIds, goodreadsBookIds, onDiskBookIds));
@@ -946,10 +955,10 @@ router.get("/", (req, res) => {
 
   const chaptarrInCount = countGroups(profileRows.filter((row) => matchesChaptarrPresence(row.book_id, "in", chaptarrPresentBookIds)));
   const chaptarrOutCount = countGroups(profileRows.filter((row) => matchesChaptarrPresence(row.book_id, "out", chaptarrPresentBookIds)));
-  const addToChaptarrCount = countGroups(profileRows.filter((row) => matchesAction(row, "add-to-chaptarr", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
-  const grabInChaptarrCount = countGroups(profileRows.filter((row) => matchesAction(row, "grab-in-chaptarr", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
-  const reviewInGrimmoryCount = countGroups(profileRows.filter((row) => matchesAction(row, "review-in-grimmory", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
-  const fixChaptarrIdCount = countGroups(profileRows.filter((row) => matchesAction(row, "fix-chaptarr-id", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
+  const addToChaptarrCount = countGroups(profileRows.filter((row) => matchesAction(row, "add-to-chaptarr", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
+  const grabInChaptarrCount = countGroups(profileRows.filter((row) => matchesAction(row, "grab-in-chaptarr", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
+  const reviewInGrimmoryCount = countGroups(profileRows.filter((row) => matchesAction(row, "review-in-grimmory", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
+  const fixChaptarrIdCount = countGroups(profileRows.filter((row) => matchesAction(row, "fix-chaptarr-id", idReviewBookIds, probableDuplicateIds, grimmoryBookIds, goodreadsBookIds, chaptarrMonitoredBookIds, chaptarrHasFileBookIds, activeChaptarrIdMismatchBookIds, absRuntimeMismatchBookIds)));
   const idReviewCount = countGroups(profileRows.filter((row) => idReviewBookIds.has(row.book_id)));
   const probableDuplicateCount = countGroups(profileRows.filter((row) => probableDuplicateIds.has(row.book_id)));
 
@@ -1092,7 +1101,7 @@ router.post("/:bookId/duplicates/:duplicateId/dismiss", (req, res) => {
 });
 
 // POST /api/books/:bookId/duplicates/:duplicateId/merge
-router.post("/:bookId/duplicates/:duplicateId/merge", async (req, res) => {
+router.post("/:bookId/duplicates/:duplicateId/merge", runtimeWork.handler<{ bookId: string; duplicateId: string }>(async (req, res) => {
   const db = getDb();
   const bookId = parsePositiveId(req.params["bookId"]);
   const duplicateId = parsePositiveId(req.params["duplicateId"]);
@@ -1120,7 +1129,7 @@ router.post("/:bookId/duplicates/:duplicateId/merge", async (req, res) => {
       try {
         const connection = db.prepare("SELECT base_url, username, password FROM grimmory_connections WHERE profile_id = ?").get(plan.profileId) as { base_url: string; username: string; password: string } | undefined;
         const baseUrl = connection?.base_url?.trim() || getSetting("grimmory.baseUrl", "");
-        const password = connection?.password;
+        const password = decryptCredential(db, "grimmory.password", plan.profileId, connection?.password ?? "");
         if (!baseUrl || !connection?.username || !password) throw new Error("Grimmory connection is not configured");
         const token = await getGrimmoryToken(baseUrl, connection.username, password);
         if (!token) throw new Error("Could not authenticate with Grimmory");
@@ -1189,7 +1198,7 @@ router.post("/:bookId/duplicates/:duplicateId/merge", async (req, res) => {
       res.json(response);
     }
   } catch (err) { logger.warn("Failed duplicate merge", { bookId, duplicateId, error: err }); res.status(502).json({ error: err instanceof Error ? err.message : String(err) }); }
-});
+}));
 
 // POST /api/books/:bookId/chaptarr-id-mismatch/dismiss
 router.post("/:bookId/chaptarr-id-mismatch/dismiss", (req, res) => {
@@ -1239,7 +1248,7 @@ router.post("/:bookId/chaptarr-id-mismatch/dismiss", (req, res) => {
 
 // POST /api/books/:bookId/relationships/:profileId/write-grimmory-id
 // :profileId corresponds to BookRelationship.id (which equals profile_id in the new schema)
-router.post("/:bookId/relationships/:profileId/write-grimmory-id", async (req, res) => {
+router.post("/:bookId/relationships/:profileId/write-grimmory-id", runtimeWork.handler<{ bookId: string; profileId: string }>(async (req, res) => {
   const db = getDb();
   const bookId = parsePositiveId(req.params["bookId"]);
   const profileId = parsePositiveId(req.params["profileId"]);
@@ -1275,7 +1284,7 @@ router.post("/:bookId/relationships/:profileId/write-grimmory-id", async (req, r
 
   const baseUrl = gc?.base_url?.trim() || getSetting("grimmory.baseUrl", "");
   const username = gc?.username;
-  const password = gc?.password;
+  const password = decryptCredential(db, "grimmory.password", profileId, gc?.password ?? "");
   if (!baseUrl || !username || !password) {
     res.status(400).json({ error: "Grimmory connection is not configured" });
     return;
@@ -1334,7 +1343,7 @@ router.post("/:bookId/relationships/:profileId/write-grimmory-id", async (req, r
     logger.warn("Failed to write external ID to Grimmory", { bookId, profileId, source, error: err });
     res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
   }
-});
+}));
 
 // GET /api/books/:id
 router.get("/:id", (req, res) => {
