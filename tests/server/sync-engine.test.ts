@@ -850,6 +850,35 @@ test("a Grimmory outage does not flip an already-deferred local-only state back 
   ).get(shared.book_id, profileId) as { status: string | null; hardcover_status_id: number | null };
   assert.equal(stateAfter.status, null, "a Grimmory outage must not flip an already-deferred local-only state to UNREAD just because this run's Grimmory data is empty");
   assert.equal(stateAfter.hardcover_status_id, null);
+
+  db.prepare("UPDATE grimmory_connections SET password = ? WHERE profile_id = ?").run("sbenc:v2:damaged", profileId);
+  db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled) VALUES (?, 'test-user', 1)").run(profileId);
+  let goodreadsFetched = false;
+  const runId = insertSyncRun(db, profileId);
+  await runSyncImpl(profileId, runId, false, createFakeAdapters({
+    fetchHardcoverUserId: async () => 42,
+    fetchHardcoverLibrary: async () => [hcBook({ status_id: 2, edition_id: 100, book: sharedBook })],
+    fetchHardcoverEditions: editionsMap,
+    fetchHardcoverLists: async () => [],
+    fetchAllGoodreadsBooks: async () => {
+      goodreadsFetched = true;
+      return [{
+        goodreadsId: "9191001", title: "Unmatched Goodreads book", author: null, coverUrl: null,
+        isbn13: null, isbn10: null, seriesName: null, seriesNumber: null,
+        shelf: "to-read", rating: 0, readAt: null, updatedAt: null, bookLink: null
+      }];
+    }
+  }));
+
+  assert.equal(db.prepare("SELECT status FROM sync_runs WHERE id = ?").pluck().get(runId), "success");
+  const stateAfterCredentialFailure = db.prepare(
+    "SELECT status, hardcover_status_id FROM user_book_states WHERE book_id = ? AND profile_id = ? AND source_type = 'hardcover'"
+  ).get(shared.book_id, profileId);
+  assert.deepEqual(stateAfterCredentialFailure, stateBefore, "an unreadable saved password must preserve the local-only state");
+  assert.equal(goodreadsFetched, true);
+  assert.equal(db.prepare(
+    "SELECT 1 FROM book_sources WHERE source_type = 'goodreads' AND source_instance_id = ?"
+  ).get(profileId), undefined, "defer creating Goodreads-only records while configured Grimmory is unavailable");
 });
 
 test("a Grimmory outage does not let a justified Owned-list entry create a competing 'owned' row next to a preserved 'shared' row", async () => {
@@ -1134,4 +1163,98 @@ test("runExclusiveOfSyncs never runs concurrently with a queued sync — it wait
   await Promise.all([syncPromise, exclusivePromise]);
 
   assert.deepEqual(order, ["sync", "exclusive"], "the exclusive task must only run after the queued sync ahead of it has fully settled");
+});
+
+test("unused unreadable credentials do not prevent Hardcover sync", async () => {
+  const { syncChaptarrStatus } = await import("../../src/server/sync/chaptarr.js");
+  const damaged = "sbenc:v2:damaged";
+  for (const integration of ["Audiobookshelf", "Grimmory", "Chaptarr"]) {
+    const profileId = seedProfile(db, `${integration} without a URL`);
+    seedHardcoverConnection(db, profileId);
+    if (integration === "Audiobookshelf") {
+      db.prepare("INSERT INTO audiobookshelf_connections (profile_id, api_key) VALUES (?, ?)").run(profileId, damaged);
+    } else if (integration === "Grimmory") {
+      db.prepare("INSERT INTO grimmory_connections (profile_id, username, password) VALUES (?, 'reader', ?)").run(profileId, damaged);
+    } else {
+      db.prepare("INSERT INTO app_settings (key, value) VALUES ('chaptarr.apiKey', ?)").run(damaged);
+    }
+
+    let hardcoverFetches = 0;
+    const adapters = createFakeAdapters({
+      fetchHardcoverUserId: async () => { hardcoverFetches++; return 42; },
+      fetchHardcoverLibrary: async () => [],
+      fetchHardcoverLists: async () => [],
+      syncChaptarrStatus
+    });
+    const runId = insertSyncRun(db, profileId);
+    try {
+      await runSyncImpl(profileId, runId, false, adapters);
+      assert.equal(db.prepare("SELECT status FROM sync_runs WHERE id = ?").pluck().get(runId), "success", integration);
+      assert.equal(hardcoverFetches, 1, integration);
+    } finally {
+      if (integration === "Chaptarr") db.prepare("DELETE FROM app_settings WHERE key = 'chaptarr.apiKey'").run();
+    }
+  }
+});
+
+test("unreadable configured credentials preserve existing sources and allow independent sync phases", async () => {
+  const { encryptCredential } = await import("../../src/server/security/credentials.js");
+  const { syncChaptarrStatus } = await import("../../src/server/sync/chaptarr.js");
+  const damaged = "sbenc:v2:damaged";
+  const baseUrl = "https://integration.example";
+  const insertSetting = db.prepare("INSERT INTO app_settings (key, value) VALUES (?, ?)");
+  const removeSetting = db.prepare("DELETE FROM app_settings WHERE key = ?");
+  const insertAbs = db.prepare("INSERT INTO audiobookshelf_connections (profile_id, api_key) VALUES (?, ?)");
+
+  for (const source of ["grimmory", "audiobookshelf", "chaptarr"] as const) {
+    const profileId = seedProfile(db, "Unreadable " + source);
+    seedHardcoverConnection(db, profileId);
+    const bookId = Number(db.prepare("INSERT INTO books (title) VALUES (?)").run("Existing " + source).lastInsertRowid);
+    const existingSourceId = db.prepare(`
+      INSERT INTO book_sources (book_id, source_type, source_instance_id, external_id, title, source_media_type)
+      VALUES (?, ?, ?, '99001', ?, 'book')
+    `).run(bookId, source, source === "chaptarr" ? 0 : profileId, "Existing " + source).lastInsertRowid;
+
+    if (source === "grimmory") {
+      db.prepare("INSERT INTO grimmory_connections (profile_id, base_url, username, password) VALUES (?, ?, 'reader', ?)")
+        .run(profileId, baseUrl, damaged);
+    } else if (source === "audiobookshelf") {
+      insertSetting.run("audiobookshelf.baseUrl", baseUrl);
+      insertAbs.run(profileId, damaged);
+    } else {
+      insertSetting.run("chaptarr.baseUrl", baseUrl);
+      insertSetting.run("chaptarr.apiKey", damaged);
+      insertSetting.run("audiobookshelf.baseUrl", baseUrl);
+      insertAbs.run(profileId, encryptCredential(db, "audiobookshelf.apiKey", profileId, "working-key"));
+    }
+
+    let hardcoverFetches = 0;
+    let absFetches = 0;
+    const adapters = createFakeAdapters({
+      fetchHardcoverUserId: async () => { hardcoverFetches++; return 42; },
+      fetchHardcoverLibrary: async () => [],
+      fetchHardcoverLists: async () => [],
+      fetchAudiobookshelfLibraries: async () => { absFetches++; return []; },
+      fetchAudiobookshelfAllProgress: async () => [],
+      syncChaptarrStatus
+    });
+    const runId = insertSyncRun(db, profileId);
+    try {
+      await runSyncImpl(profileId, runId, false, adapters);
+      assert.equal(db.prepare("SELECT status FROM sync_runs WHERE id = ?").pluck().get(runId), "success", source);
+      assert.equal(hardcoverFetches, 1, source);
+      assert.equal(absFetches, source === "chaptarr" ? 1 : 0, source);
+      assert.ok(db.prepare("SELECT 1 FROM book_sources WHERE id = ?").get(existingSourceId), source);
+      if (source !== "chaptarr") {
+        assert.ok(db.prepare(`
+          SELECT 1 FROM sync_events WHERE sync_run_id = ? AND direction = ?
+            AND event_type = 'credential_failure' AND decision = 'source_unavailable'
+        `).get(runId, source), source);
+      }
+    } finally {
+      removeSetting.run("audiobookshelf.baseUrl");
+      removeSetting.run("chaptarr.baseUrl");
+      removeSetting.run("chaptarr.apiKey");
+    }
+  }
 });

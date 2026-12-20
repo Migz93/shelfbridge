@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import type { TestResult } from "../../shared/types.js";
 import { logger } from "../logger.js";
 import { fetchIntegration } from "../security/outbound.js";
@@ -60,7 +61,7 @@ export async function testGrimmoryServer(baseUrl: string): Promise<TestResult> {
   }
 }
 
-export async function testGrimmoryLogin(baseUrl: string, username: string, password: string): Promise<TestResult & { accessToken?: string; refreshToken?: string }> {
+export async function testGrimmoryLogin(baseUrl: string, username: string, password: string): Promise<TestResult & { accessToken?: string }> {
   try {
     const url = baseUrl.replace(/\/$/, "");
     const res = await fetchIntegration(`${url}/api/v1/auth/login`, {
@@ -72,14 +73,15 @@ export async function testGrimmoryLogin(baseUrl: string, username: string, passw
     if (!res.ok) {
       return { ok: false, message: `Login failed: HTTP ${res.status}` };
     }
-    const data = await res.json() as { accessToken?: string; refreshToken?: string };
-    if (!data.accessToken) {
+    const data = await res.json() as { accessToken?: unknown } | null;
+    if (typeof data?.accessToken !== "string" || !data.accessToken) {
       return { ok: false, message: "Login response missing access token" };
     }
-    return { ok: true, message: `Logged in as ${username}`, accessToken: data.accessToken, refreshToken: data.refreshToken };
-  } catch (err) {
-    logger.warn("Grimmory login test failed", { error: err });
-    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    return { ok: true, message: `Logged in as ${username}`, accessToken: data.accessToken };
+  } catch {
+    // A parser error can contain part of the upstream authentication response.
+    logger.warn("Could not complete Grimmory login");
+    return { ok: false, message: "Could not complete Grimmory login" };
   }
 }
 
@@ -274,7 +276,7 @@ export async function fetchGrimmoryBooks(baseUrl: string, token: string): Promis
   const detailBatchSize = 10;
   for (let i = 0; i < allBooks.length; i += detailBatchSize) {
     const batch = allBooks.slice(i, i + detailBatchSize);
-    const details = await Promise.all(batch.map((book) => fetchGrimmoryAdminDetail(baseUrl, token, book.id)));
+    const details = await runtimeWork.all(batch.map((book) => fetchGrimmoryAdminDetail(baseUrl, token, book.id)));
     for (let j = 0; j < batch.length; j++) {
       mergeAdminDetail(batch[j]!, details[j] ?? null);
     }

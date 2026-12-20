@@ -104,9 +104,10 @@ architecture has its own build-cache scope and can fall back to the existing
 publishing cache to warm its first PR build. The existing npm checks still run
 independently.
 
-These checks cover fresh startup, not configured integrations or upgrades using
-existing data. They run on pull requests only; Docker publishing remains in the
-separate develop and release workflows. To require them before merging, select
+These checks cover fresh startup, graceful shutdown and restart with the same
+disposable data. Configured integrations and upgrades using existing data are
+outside their scope. They run on pull requests only; Docker publishing remains
+in the separate develop and release workflows. To require them before merging, select
 both check names in the repository's branch rules.
 
 ---
@@ -116,6 +117,10 @@ both check names in the repository's branch rules.
 - PR titles are semantic and become changelog entries: `feat: add poster
   caching`, `fix: correct sync ordering`, `chore: bump to 1.2.0`
 - One logical change per PR. Split unrelated work.
+- Merge any PR only with owner authorization that covers the merge, including
+  version-only bumps and release PRs. An applicable standing authorization
+  satisfies this requirement. Review clearance and authorization to mark a PR
+  ready are separate from merge authorization.
 - Squash-merge feature, fix, chore, docs, CI, and version-bump PRs into
   `develop` so each PR is one commit in the history.
 - Exception: use a merge commit for an ancestry-reconciliation PR and for every
@@ -123,49 +128,42 @@ both check names in the repository's branch rules.
   squash a release PR. The merge commit preserves `develop` ancestry on `main`,
   avoiding overlapping, non-identical history and future release conflicts.
 - Delete the branch after merging an ordinary work PR.
-- PRs are opened as drafts (`gh pr create --draft`). Mark ready for review only
-  once the changeset is actually finished — no more fix commits expected — via
-  `gh pr ready`. This includes staying in draft through any post-open fix
-  cycle: if CodeRabbit's own automated PR review (or anything else) surfaces
-  something after the PR is opened, fix it, push, and only call `gh pr ready`
-  once nothing further is pending. If a PR was already marked ready and then
-  needs more fixes, convert it back to draft (`gh pr ready --undo`) before
-  pushing the fix, so the follow-up commit doesn't trigger another automatic
-  review.
+- Open PRs as drafts (`gh pr create --draft`) with owner authorization.
+  The owner can use CodeRabbit's review checkbox while the PR is a draft
+  when available, or mark it ready to trigger the configured review.
+  Mark ready after applicable pre-ready gates pass and with owner
+  authorization. Address applicable bot findings before merging. Keep
+  automatic draft reviews and reruns on pushes off.
 
 ---
 
 ## Independent Review and Draft PR Gate
 
 Follow the [review gate](../AGENTS.md#the-review-gate-mandatory) and
-[cross-AI review loop](../AGENTS.md#the-cross-ai-review) in `AGENTS.md`:
-implement, pass checks, commit, independent full review, fixes/dispositions,
-delta review and a fresh full review until a full pass is clean. Only then
-offer CodeRabbit or let the owner skip it and open the draft PR.
+[independent review loop](../AGENTS.md#the-independent-review) in `AGENTS.md`.
+Implement, pass checks and commit. Follow the workspace's task-wide 10+10
+budget, delta scope and shared-review coverage rules. Record exact base
+and head commits and per-repo evidence. Offer CodeRabbit CLI after
+independent clearance.
 
-Use applicable workspace guidance for arranging the independent reviewer;
-repository policy does not require a particular reviewer CLI or manual prompt
-relay. Keep local commands, authentication and session handling in workspace
-instructions. Record review scope and results against exact base/head commits.
-
-After a clean CodeRabbit result on unchanged reviewed commits, or an explicit
-owner decision to skip or accept it, open the draft PR. CodeRabbit-driven edits
-return to the independent delta/full cycle first. A clean delta, incomplete
-review or stale result never clears the changeset. Version-only bump PRs skip
-this ordinary gate: run required checks and open their draft directly. Bumps
-with logic changes follow the ordinary gate. A `develop` to `main` release PR
-receives the separate release-safety review described in `AGENTS.md`.
+Ask to open a draft PR after the CLI clears or the owner skips or accepts its
+result, unless the owner has already authorized the draft. Edits prompted by
+the CLI or PR bot return through affected checks, delta review and a fresh full
+review. Version-only bump PRs run the required checks and skip this ordinary
+gate. Bumps with logic changes follow the ordinary gate. A `develop` to `main`
+release PR receives the separate release-safety review described in
+`AGENTS.md`.
 
 ---
 
 ## CodeRabbit Review Process
 
-CodeRabbit has three review scopes. Use the two-branch workflow and release
-mechanics described in `AGENTS.md`.
+Use the two-branch workflow and release mechanics described in `AGENTS.md`.
 
 | Review | Purpose | Outcome |
 |---|---|---|
-| Work-branch CLI review | Optional review after clean cross-AI clearance | Clean result or owner-approved skip/acceptance, then draft PR |
+| Work-branch CLI review | Optional review after a clean independent full review | Clean result or owner-approved skip or acceptance before draft PR approval |
+| Work-branch PR bot review | Owner-triggered draft or ready PR review | Triage findings and revalidate any fixes before clearing the new head |
 | Periodic CLI review | Broad review of accumulated `develop` changes | Initially triaged recommendations, then owner-approved normal issues and accepted findings |
 | Release PR review | Critical release-safety check | Fix blockers only |
 
@@ -180,16 +178,20 @@ checkout and ensure the explicit context files match the reviewed head:
 coderabbit review --agent --committed --base origin/develop -c AGENTS.md docs/workflow.md
 ```
 
-Record the exact reviewed base/head, findings/dispositions and CLI run count.
-The [two-review target](../AGENTS.md#the-coderabbit-cli-review) applies to each
-changeset; never run a third without the owner's explicit approval. Fix commits
-do not reset the count. After CodeRabbit-driven changes, rerun affected checks
-and obtain a clean independent delta/full cycle before offering another CLI
-review. Do not silently start another CodeRabbit run. Open the draft after a
-clean result or an owner-approved decision to skip or accept it. Automated
-CodeRabbit GitHub PR reviews are separate; a missing or skipped bot review is
-not a clean result. Later valid PR findings return through checks and the
-cross-AI review loop before the new head is cleared.
+Record the exact reviewed base/head, findings, coverage and run count.
+Follow the [CLI budget](../AGENTS.md#the-coderabbit-cli-review) and the
+workspace rules for shared review. After CodeRabbit-driven edits, rerun
+affected checks and obtain independent clearance on the updated change.
+Seek draft PR authorization after a clean result or an owner-approved
+skip or acceptance.
+
+### Work-Branch PR Bot Review
+
+Verify a completed review for the actual PR revision and report any
+skipped, missing, or incomplete coverage. Consolidate applicable findings
+before editing. Rerun affected checks and complete the independent review
+loop for the changed head. Request a further bot pass when material fixes
+or incomplete coverage warrant it and keep owner authorization.
 
 ### Periodic CLI Review
 
@@ -205,8 +207,8 @@ context file matches the reviewed head. Run:
 coderabbit review --agent --committed --base origin/main -c AGENTS.md
 ```
 
-Aim for two CLI reviews for each periodic review; this is not a hard cap, but
-ask the project owner before running a third.
+Apply the [CLI budget](../AGENTS.md#the-coderabbit-cli-review) separately
+to each owner-requested periodic review.
 
 First triage the output for the owner: identify important findings, group
 related findings, recommend which should become normal issues, and call out
@@ -242,6 +244,9 @@ directly to `develop`, `main`, or the release PR.
 ---
 
 ## Release Process
+
+Follow the [pull request conventions](#pull-request-conventions) throughout
+the release, including merge authorization for both PRs.
 
 When the user says it's time to release:
 

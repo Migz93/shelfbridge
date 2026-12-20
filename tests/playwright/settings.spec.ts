@@ -31,7 +31,7 @@ test.describe("Settings sections", () => {
 
   test("History Retention section shows the retention period field", async ({ page }) => {
     await expect(page.getByRole("heading", { name: "History Retention", exact: true })).toBeVisible();
-    await expect(page.getByText("Retention Period (days)")).toBeVisible();
+    await expect(page.getByLabel("Retention Period", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Save History" })).toBeVisible();
   });
 });

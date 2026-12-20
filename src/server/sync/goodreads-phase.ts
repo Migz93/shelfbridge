@@ -5,6 +5,7 @@ import { enqueueImageCacheTask } from "../image-cache.js";
 import { GOODREADS_TO_GRIMMORY } from "./matcher.js";
 import { normalizeTitle, normalizeSeriesNumber } from "./normalization.js";
 import type { getDb } from "../db/index.js";
+import { readGoodreadsSessionRevision } from "../security/credentials.js";
 import type { SyncAdapters } from "./adapters.js";
 import type { getUserState, upsertBookSource } from "./repository.js";
 import type { cacheSourceCover } from "./covers.js";
@@ -66,19 +67,21 @@ const syncGoodreadsStatus = !!(profile["sync_goodreads_status_enabled"] as numbe
 if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
   const goodreadsShelves = goodreadsSyncShelfName ? [goodreadsSyncShelfName] : undefined;
   logger.info("Fetching Goodreads library", { profileId, goodreadsUserId, shelfFilter: goodreadsSyncShelfName });
+  const sessionVersion = readGoodreadsSessionRevision(db);
+  const readConnection = db.prepare("SELECT goodreads_user_id, sync_shelf_name, enabled FROM goodreads_connections WHERE profile_id = ?");
+  function configurationUnchanged(): boolean {
+    const current = readConnection.get(profileId) as { goodreads_user_id: string; sync_shelf_name: string | null; enabled: number } | undefined;
+    return current?.enabled === 1
+      && current.goodreads_user_id === goodreadsUserId
+      && (current.sync_shelf_name?.trim() || null) === goodreadsSyncShelfName
+      && readGoodreadsSessionRevision(db) === sessionVersion;
+  }
   try {
     const goodreadsBooks = await adapters.fetchAllGoodreadsBooks(goodreadsUserId, goodreadsShelves);
+    if (!configurationUnchanged()) return grimmoryShelvesCleared;
+    db.prepare("UPDATE goodreads_connections SET status = 'connected', last_success_at = ? WHERE profile_id = ?")
+      .run(new Date().toISOString(), profileId);
     logger.info("Goodreads library fetched", { profileId, count: goodreadsBooks.length, shelfFilter: goodreadsSyncShelfName });
-
-    // A selected shelf is intentionally only a subset of the Goodreads library.
-    // It may enrich the selected books, but it must never prune state for books
-    // on the user's other shelves.
-    pruneGoodreadsUserStatesMissingFromFetch(
-      db,
-      profileId,
-      new Set(goodreadsBooks.map((b) => b.goodreadsId)),
-      goodreadsSyncShelfName ? "partial" : "complete"
-    );
 
     // Build lookup indexes from existing book_sources and user_book_states for matching
     type LinkLookup = { book_id: number; ustate_id: number | null };
@@ -249,7 +252,7 @@ if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
         touchedGoodreadsSourceIds.push(goodreadsSourceId);
         if (grBook.coverUrl) {
           enqueueImageCacheTask(`cover:${goodreadsSourceId}`, async () => {
-            await cacheSourceCover(db, goodreadsSourceId, "goodreads", grBook.coverUrl!);
+            if (configurationUnchanged()) await cacheSourceCover(db, goodreadsSourceId, "goodreads", grBook.coverUrl!);
           });
         }
 
@@ -283,10 +286,12 @@ if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
         if (syncGoodreadsStatus && hasGrimmory && grimmoryToken && grimmoryBookId && grBook.shelf !== previousShelf && previousShelf !== null) {
           const mappedStatus = GOODREADS_TO_GRIMMORY[grBook.shelf];
           if (mappedStatus && mappedStatus !== grimmoryState?.status) {
-            const goodreadsIsLatest = shouldGoodreadsOverwriteGrimmory(grBook.updatedAt, grimmoryState?.grimmory_last_read_time ?? null);
+            const grimmoryUpdatedAt = grimmoryState?.grimmory_last_read_time ?? null;
+            const goodreadsIsLatest = shouldGoodreadsOverwriteGrimmory(grBook.updatedAt, grimmoryUpdatedAt);
             if (!goodreadsIsLatest) {
-              logger.info("Skipped Goodreads status write because Grimmory is newer", { profileId, bookId, previousShelf, newShelf: grBook.shelf, mappedStatus });
-              recordEvent(db, runId, profileId, grBook.title, "skipped_no_change", "goodreads_to_grimmory", "grimmory_newer_than_goodreads", { mappedStatus });
+              const decision = grBook.updatedAt ? "grimmory_newer_than_goodreads" : "goodreads_update_time_unknown";
+              logger.info("Skipped Goodreads status write because freshness could not be established", { profileId, bookId, previousShelf, newShelf: grBook.shelf, mappedStatus, decision });
+              recordEvent(db, runId, profileId, grBook.title, "skipped_no_change", "goodreads_to_grimmory", decision, { mappedStatus });
               counters.skipped++;
             } else if (dryRun) {
               recordEvent(db, runId, profileId, grBook.title, "written", "goodreads_to_grimmory", "goodreads_latest_status", { previousShelf, newShelf: grBook.shelf, mappedStatus, dryRun });
@@ -294,12 +299,14 @@ if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
             } else {
               try {
                 await adapters.updateGrimmoryStatus(baseUrl, grimmoryToken, grimmoryBookId, mappedStatus);
+                if (!configurationUnchanged()) return grimmoryShelvesCleared;
                 logger.info("Updated Grimmory status from Goodreads", { profileId, bookId, shelf: grBook.shelf, status: mappedStatus });
                 db.prepare("UPDATE user_book_states SET status = ? WHERE book_id = ? AND profile_id = ? AND source_type = 'grimmory'")
                   .run(mappedStatus, bookId, profileId);
                 recordEvent(db, runId, profileId, grBook.title, "written", "goodreads_to_grimmory", "goodreads_latest_status", { previousShelf, newShelf: grBook.shelf, mappedStatus });
                 counters.written++;
               } catch (err) {
+                if (!configurationUnchanged()) return grimmoryShelvesCleared;
                 logger.warn("Failed to update Grimmory status from Goodreads", { profileId, bookId, error: err });
                 recordEvent(db, runId, profileId, grBook.title, "api_failure", "goodreads_to_grimmory", "status_write_failed", { error: String(err) });
               }
@@ -311,9 +318,11 @@ if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
         if (syncGoodreadsStatus && hasGrimmory && grimmoryToken && grimmoryBookId && targetGoodreadsRating !== null) {
           const grimmoryRating = grimmoryState?.rating ?? null;
           if (!sameNumber(targetGoodreadsRating, grimmoryRating)) {
-            const goodreadsIsLatest = shouldGoodreadsOverwriteGrimmory(grBook.updatedAt, grimmoryState?.grimmory_last_read_time ?? null);
+            const grimmoryUpdatedAt = grimmoryState?.grimmory_last_read_time ?? null;
+            const goodreadsIsLatest = shouldGoodreadsOverwriteGrimmory(grBook.updatedAt, grimmoryUpdatedAt);
             if (!goodreadsIsLatest) {
-              recordEvent(db, runId, profileId, grBook.title, "skipped_no_change", "goodreads_to_grimmory", "grimmory_newer_than_goodreads_rating", { goodreadsRating: grBook.rating, targetRating: targetGoodreadsRating });
+              const decision = grBook.updatedAt ? "grimmory_newer_than_goodreads_rating" : "goodreads_rating_update_time_unknown";
+              recordEvent(db, runId, profileId, grBook.title, "skipped_no_change", "goodreads_to_grimmory", decision, { goodreadsRating: grBook.rating, targetGoodreadsRating });
               counters.skipped++;
             } else if (dryRun) {
               recordEvent(db, runId, profileId, grBook.title, "written", "goodreads_to_grimmory", "goodreads_latest_rating", { goodreadsRating: grBook.rating, targetRating: targetGoodreadsRating, dryRun });
@@ -321,10 +330,12 @@ if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
             } else {
               try {
                 await adapters.updateGrimmoryRating(baseUrl, grimmoryToken, grimmoryBookId, targetGoodreadsRating);
+                if (!configurationUnchanged()) return grimmoryShelvesCleared;
                 logger.info("Updated Grimmory rating from Goodreads", { profileId, bookId, goodreadsRating: grBook.rating, targetRating: targetGoodreadsRating });
                 recordEvent(db, runId, profileId, grBook.title, "written", "goodreads_to_grimmory", "goodreads_latest_rating", { goodreadsRating: grBook.rating, targetRating: targetGoodreadsRating });
                 counters.written++;
               } catch (err) {
+                if (!configurationUnchanged()) return grimmoryShelvesCleared;
                 logger.warn("Failed to update Grimmory rating from Goodreads", { profileId, bookId, error: err });
                 recordEvent(db, runId, profileId, grBook.title, "api_failure", "goodreads_to_grimmory", "rating_write_failed", { error: String(err) });
               }
@@ -358,7 +369,7 @@ if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
 
         if (grBook.coverUrl) {
           enqueueImageCacheTask(`cover:${newSourceId}`, async () => {
-            await cacheSourceCover(db, newSourceId, "goodreads", grBook.coverUrl!);
+            if (configurationUnchanged()) await cacheSourceCover(db, newSourceId, "goodreads", grBook.coverUrl!);
           });
         }
 
@@ -425,15 +436,23 @@ if (goodreadsConnectionEnabled && goodreadsUserId?.trim()) {
       }
     }
     logger.info("Goodreads enrichment complete", { profileId, goodreadsMatched, goodreadsUnmatched });
+    if (!configurationUnchanged()) return grimmoryShelvesCleared;
+    if (!dryRun) {
+      // A complete named shelf is authoritative only for its own stored membership.
+      pruneGoodreadsUserStatesMissingFromFetch(
+        db, profileId, new Set(goodreadsBooks.map((book) => book.goodreadsId)), "complete", goodreadsSyncShelfName
+      );
+    }
 
     if (grimmoryAvailable && hasGrimmory && grimmoryToken) {
       db.prepare("UPDATE user_book_states SET grimmory_shelves = NULL WHERE profile_id = ? AND source_type = 'grimmory'").run(profileId);
       grimmoryShelvesCleared = true;
-      await syncGoodreadsShelvesToGrimmory(db, profileId, goodreadsUserId, baseUrl, grimmoryToken, dryRun, adapters);
+      await syncGoodreadsShelvesToGrimmory(db, profileId, goodreadsUserId, baseUrl, grimmoryToken, dryRun, adapters, configurationUnchanged);
     }
   } catch (err) {
+    if (configurationUnchanged()) db.prepare("UPDATE goodreads_connections SET status = 'failed' WHERE profile_id = ?").run(profileId);
     counters.sourceFailures++;
-    logger.warn("Goodreads unavailable; preserving Goodreads data for this sync run", { profileId, error: err });
+    logger.warn("Goodreads source failed for this sync run", { profileId, error: err });
     recordEvent(db, runId, profileId, "Goodreads", "api_failure", "goodreads", "source_unavailable", { source: "goodreads", error: String(err) });
   }
   }

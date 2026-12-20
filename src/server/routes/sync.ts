@@ -1,3 +1,4 @@
+import { runtimeWork } from "../runtime-work.js";
 import { Router } from "express";
 import { getDb } from "../db/index.js";
 import { logger } from "../logger.js";
@@ -11,7 +12,7 @@ router.get("/status", (_req, res) => {
 });
 
 // POST /api/sync/run  — manual sync (all profiles or single profile)
-router.post("/run", async (req, res) => {
+router.post("/run", runtimeWork.handler(async (req, res) => {
   const parsed = syncRunSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json(validationErrorResponse(parsed.error));
@@ -66,13 +67,15 @@ router.post("/run", async (req, res) => {
   });
 
   // Run async without awaiting — fire and forget
-  void (async () => {
+  void runtimeWork.track((async () => {
     for (let i = 0; i < profileIds.length; i++) {
       await runSync(profileIds[i]!, runIds[i]!, isDryRun);
     }
-  })();
+  })().catch((error) => {
+    logger.error("Manual sync sequence failed", { error: error instanceof Error ? error.message : String(error) });
+  }));
 
   res.json({ ok: true, runIds });
-});
+}));
 
 export default router;

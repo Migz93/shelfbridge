@@ -8,10 +8,11 @@ import { useModalA11y } from "../lib/useModalA11y";
 import { formatRelativeTime } from "../lib/utils";
 import { SaveBar, SectionCard, SelectInput, TextInput } from "../components/FormControls";
 import ChangePassword from "../components/ChangePassword";
+import { GoodreadsSignIn } from "../components/GoodreadsSignIn";
 import { SettingsField, SettingsNumber, SettingsToggle } from "../components/SettingsControls";
 import type { AboutInfo, AppSettings, JobInfo, LogEntry, LogsPageResponse, TestResult } from "../../shared/types";
 
-type Tab = "general" | "grimmory" | "download" | "chaptarr" | "audiobookshelf" | "logs" | "jobs" | "about";
+type Tab = "general" | "grimmory" | "download" | "chaptarr" | "audiobookshelf" | "goodreads" | "logs" | "jobs" | "about";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "general", label: "General" },
@@ -19,6 +20,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "download", label: "Shelfmark" },
   { id: "chaptarr", label: "Chaptarr" },
   { id: "audiobookshelf", label: "Audiobookshelf" },
+  { id: "goodreads", label: "Goodreads" },
   { id: "logs", label: "Logs" },
   { id: "jobs", label: "Jobs" },
   { id: "about", label: "About" }
@@ -99,12 +101,89 @@ export default function Settings({ onPasswordChanged, onSessionEnded }: { onPass
           {activeTab === "download" && <DownloadTab settings={settings} onSave={loadSettings} />}
           {activeTab === "chaptarr" && <ChaptarrTab settings={settings} onSave={loadSettings} />}
           {activeTab === "audiobookshelf" && <AudiobookshelfTab settings={settings} onSave={loadSettings} />}
+          {activeTab === "goodreads" && <GoodreadsTab settings={settings} onSave={loadSettings} />}
           {activeTab === "logs" && <LogsTab />}
           {activeTab === "jobs" && <JobsTab />}
           {activeTab === "about" && <AboutTab />}
         </>
       ) : null}
     </div>
+  );
+}
+
+function GoodreadsTab({ settings, onSave }: { settings: AppSettings; onSave: () => Promise<void> }) {
+  const [cookie, setCookie] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const configured = settings.goodreads.sessionConfigured;
+
+  async function saveSession(sessionCookie: string) {
+    setSaving(true);
+    setError(null);
+    try {
+      await apiPatch("/api/settings", { goodreads: { sessionCookie } });
+      setCookie("");
+      await onSave();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the Goodreads session.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SectionCard title="Goodreads session" description="ShelfBridge uses this session to read the Goodreads shelves configured for each user.">
+      {connecting && <GoodreadsSignIn onClose={() => setConnecting(false)} onSaved={onSave} />}
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={saving || !window.isSecureContext}
+          onClick={() => setConnecting(true)}
+          className="rounded-xl bg-primary-dim px-4 py-2 text-sm font-semibold text-on-surface hover:bg-primary disabled:opacity-50"
+        >
+          {configured ? "Reconnect Goodreads" : "Connect Goodreads"}
+        </button>
+        {configured && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void saveSession("")}
+            className="rounded-xl border border-outline-variant/20 px-4 py-2 text-sm text-on-surface hover:bg-background-container-high disabled:opacity-50"
+          >
+            Remove saved session
+          </button>
+        )}
+        <span className="text-sm text-on-surface-variant" role="status">{configured ? "Session saved" : "No session saved"}</span>
+      </div>
+      {!window.isSecureContext && (
+        <p className="text-sm text-on-surface-variant">Use HTTPS to connect Goodreads. Behind a reverse proxy, configure its address and enable Trust Proxy.</p>
+      )}
+      <details>
+        <summary className="cursor-pointer text-sm text-on-surface-variant">Manual session setup</summary>
+        <div className="mt-4 space-y-3">
+          <SettingsField wide label="Session Cookie" hint="Paste the Cookie request header from a signed-in Goodreads page.">
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={cookie}
+              onChange={(event) => setCookie(event.target.value)}
+              className="w-full rounded-lg border border-outline-variant/20 bg-background-container-high px-3 py-2 text-sm text-on-surface"
+            />
+          </SettingsField>
+          <button
+            type="button"
+            disabled={saving || !window.isSecureContext || !cookie.trim()}
+            onClick={() => void saveSession(cookie)}
+            className="rounded-lg border border-outline-variant/20 px-4 py-2 text-sm disabled:opacity-50"
+          >
+            Save session
+          </button>
+        </div>
+      </details>
+      {error && <p className="text-sm text-error" role="alert">{error}</p>}
+    </SectionCard>
   );
 }
 
@@ -191,6 +270,7 @@ function GrimmoryTab({ settings, onSave }: { settings: AppSettings; onSave: () =
   const isEmpty = !form.baseUrl.trim();
 
   async function save() {
+    setTestResult(null);
     setSaving(true); setError(null); setSuccess(false);
     try {
       await apiPatch("/api/settings", { grimmory: form });
@@ -201,10 +281,12 @@ function GrimmoryTab({ settings, onSave }: { settings: AppSettings; onSave: () =
     finally { setSaving(false); }
   }
 
+  const urlChanged = form.baseUrl !== settings.grimmory.baseUrl;
+
   async function test() {
     setTesting(true); setTestResult(null);
     try {
-      const result = await apiPost<TestResult>("/api/settings/grimmory/test", { baseUrl: form.baseUrl });
+      const result = await apiPost<TestResult>("/api/settings/grimmory/test", {});
       setTestResult(result);
     } catch (e) { setTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) }); }
     finally { setTesting(false); }
@@ -234,13 +316,14 @@ function GrimmoryTab({ settings, onSave }: { settings: AppSettings; onSave: () =
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-outline-variant/15">
           <div className="flex items-center gap-3 flex-wrap">
             <button
-              disabled={testing || !form.baseUrl}
+              disabled={testing || saving || urlChanged || !form.baseUrl.trim()}
               onClick={() => void test()}
               className="bg-background-container-high hover:bg-background-bright disabled:opacity-50 text-on-surface text-sm font-medium rounded-xl px-4 py-2 transition-colors border border-outline-variant/20"
             >
               {testing ? "Testing..." : "Test Server"}
             </button>
-            {testResult && (
+            {urlChanged && <span className="text-xs text-on-surface-variant">Save the base URL before testing.</span>}
+            {!urlChanged && testResult && (
               <span className={`text-xs font-medium ${testResult.ok ? "text-success" : "text-error"}`}>
                 {testResult.message}
               </span>
@@ -315,6 +398,7 @@ function ChaptarrTab({ settings, onSave }: { settings: AppSettings; onSave: () =
   }, [settings]);
 
   async function save() {
+    setTestResult(null);
     setSaving(true); setSaveError(null); setSuccess(false);
     try {
       await apiPatch("/api/settings", {
@@ -335,11 +419,13 @@ function ChaptarrTab({ settings, onSave }: { settings: AppSettings; onSave: () =
     finally { setSaving(false); }
   }
 
+  const urlChanged = form.baseUrl !== settings.chaptarr.baseUrl;
+
   async function test() {
     setTesting(true); setTestResult(null);
     try {
       const result = await apiPost<TestResult>("/api/settings/chaptarr/test", {
-        baseUrl: form.baseUrl,
+        expectedBaseUrl: settings.chaptarr.baseUrl,
         ...(form.apiKey.trim() ? { apiKey: form.apiKey } : {})
       });
       setTestResult(result);
@@ -376,13 +462,14 @@ function ChaptarrTab({ settings, onSave }: { settings: AppSettings; onSave: () =
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-outline-variant/15 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
             <button
-              disabled={testing || !isConfigured}
+              disabled={testing || saving || urlChanged || !isConfigured}
               onClick={() => void test()}
               className="bg-background-container-high hover:bg-background-bright disabled:opacity-50 text-on-surface text-sm font-medium rounded-xl px-4 py-2 transition-colors border border-outline-variant/20"
             >
               {testing ? "Testing..." : "Test Connection"}
             </button>
-            {testResult && (
+            {urlChanged && <span className="text-xs text-on-surface-variant">Save the base URL before testing.</span>}
+            {!urlChanged && testResult && (
               <span className={`text-xs font-medium ${testResult.ok ? "text-success" : "text-error"}`}>
                 {testResult.message}
               </span>
@@ -411,6 +498,7 @@ function AudiobookshelfTab({ settings, onSave }: { settings: AppSettings; onSave
   }, [settings]);
 
   async function save() {
+    setTestResult(null);
     setSaving(true); setSaveError(null); setSuccess(false);
     try {
       await apiPatch("/api/settings", { audiobookshelf: { baseUrl: form.baseUrl, addMenuLink: form.addMenuLink } });
@@ -421,10 +509,12 @@ function AudiobookshelfTab({ settings, onSave }: { settings: AppSettings; onSave
     finally { setSaving(false); }
   }
 
+  const urlChanged = form.baseUrl !== settings.audiobookshelf.baseUrl;
+
   async function test() {
     setTesting(true); setTestResult(null);
     try {
-      const result = await apiPost<TestResult>("/api/settings/audiobookshelf/test", { baseUrl: form.baseUrl });
+      const result = await apiPost<TestResult>("/api/settings/audiobookshelf/test", {});
       setTestResult(result);
     } catch (e) { setTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) }); }
     finally { setTesting(false); }
@@ -449,13 +539,14 @@ function AudiobookshelfTab({ settings, onSave }: { settings: AppSettings; onSave
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-outline-variant/15 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
             <button
-              disabled={testing || !form.baseUrl.trim()}
+              disabled={testing || saving || urlChanged || !form.baseUrl.trim()}
               onClick={() => void test()}
               className="bg-background-container-high hover:bg-background-bright disabled:opacity-50 text-on-surface text-sm font-medium rounded-xl px-4 py-2 transition-colors border border-outline-variant/20"
             >
               {testing ? "Testing..." : "Test Server"}
             </button>
-            {testResult && (
+            {urlChanged && <span className="text-xs text-on-surface-variant">Save the base URL before testing.</span>}
+            {!urlChanged && testResult && (
               <span className={`text-xs font-medium ${testResult.ok ? "text-success" : "text-error"}`}>
                 {testResult.message}
               </span>

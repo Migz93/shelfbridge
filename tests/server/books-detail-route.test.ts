@@ -76,6 +76,39 @@ test("GET /api/books/:id scopes fetchRows to the requested book and its duplicat
   });
 });
 
+test("the profile-filtered Chaptarr action uses active Goodreads membership across the book", async () => {
+  const owner = seedProfile(db, "Grimmory profile");
+  const reader = seedProfile(db, "Goodreads profile");
+  const bookId = insertBook("Cross-profile Goodreads Chaptarr fixture", "Test Author");
+  db.prepare("UPDATE books SET media_type = 'book' WHERE id = ?").run(bookId);
+  insertGrimmorySource(bookId, owner, "15501");
+  db.prepare("INSERT INTO user_book_states (book_id, profile_id, source_type) VALUES (?, ?, 'grimmory')").run(bookId, owner);
+  const addSource = db.prepare(`
+    INSERT INTO book_sources (book_id, source_type, source_instance_id, external_id, goodreads_book_link)
+    VALUES (?, 'goodreads', ?, '15502', 'https://www.goodreads.com/book/show/15502')
+  `);
+  addSource.run(bookId, owner);
+  addSource.run(bookId, reader);
+  const membership = db.prepare("INSERT INTO user_book_states (book_id, profile_id, source_type) VALUES (?, ?, 'goodreads')")
+    .run(bookId, reader);
+
+  await withServer(async (baseUrl) => {
+    const url = `${baseUrl}/?profileId=${owner}&action=add-to-chaptarr&q=Cross-profile+Goodreads+Chaptarr+fixture`;
+    const activeResponse = await fetch(url);
+    assert.equal(activeResponse.status, 200);
+    const active = await activeResponse.json() as { items: Array<{ id: number; goodreadsBookLink: string | null }> };
+    assert.equal(active.items.length, 1);
+    assert.equal(active.items[0]!.id, bookId);
+    assert.equal(active.items[0]!.goodreadsBookLink, null);
+
+    db.prepare("DELETE FROM user_book_states WHERE id = ?").run(membership.lastInsertRowid);
+    const inactiveResponse = await fetch(url);
+    assert.equal(inactiveResponse.status, 200);
+    const inactive = await inactiveResponse.json() as { items: unknown[] };
+    assert.deepEqual(inactive.items, []);
+  });
+});
+
 test("DELETE /api/books/:id cleans up only the deleted book's own image_cache rows, not the whole cache", async () => {
   const profileId = seedProfile(db);
   const target = insertBook("Delete Target", "Delete Author");

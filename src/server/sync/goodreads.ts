@@ -1,6 +1,20 @@
+import { load, type CheerioAPI } from "cheerio";
 import type { TestResult } from "../../shared/types.js";
-import { logger } from "../logger.js";
-import { fetchIntegration } from "../security/outbound.js";
+import { getSetting } from "../db/index.js";
+import { CredentialStorageError, GOODREADS_SESSION_COOKIE } from "../security/credentials.js";
+
+const ORIGIN = "https://www.goodreads.com";
+const ALL_SHELVES = "#ALL#";
+const PAGE_SIZE = 100;
+const REQUIRED_BOOK_CELLS = ["title", "author", "isbn", "isbn13", "cover", "rating", "date_added", "date_read"];
+const MAX_PAGES = 200;
+const STATUS_SHELVES = new Set(["read", "currently-reading", "to-read", "did-not-finish"]);
+const STAR_LABELS = new Map([
+  ["did not like it", 1], ["it was ok", 2], ["liked it", 3], ["really liked it", 4], ["it was amazing", 5]
+]);
+const UNEXPECTED_PAGE = "Goodreads returned an unrecognized shelf page. Saved Goodreads data was kept.";
+const SESSION_REQUIRED = "Add a signed-in Goodreads session in Settings → Goodreads.";
+const SESSION_EXPIRED = "Goodreads requires sign-in. Replace the session in Settings → Goodreads.";
 
 export interface GoodreadsBook {
   goodreadsId: string;
@@ -19,312 +33,314 @@ export interface GoodreadsBook {
   coverUrl: string | null;
 }
 
-function extractXmlField(xml: string, tag: string): string | null {
-  const match = xml.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, "i"));
-  if (!match) return null;
-  const val = decodeXmlEntities(match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")).trim();
-  return val || null;
-}
+type ShelfFilter = { key: "shelf" | "tag"; name: string };
 
-const XML_NAMED_ENTITIES: Record<string, string> = {
-  quot: "\"",
-  apos: "'",
-  amp: "&",
-  lt: "<",
-  gt: ">"
+type ShelfPage = {
+  username: string;
+  shelves: Map<string, ShelfFilter & { count: number }>;
+  selected: ShelfFilter & { count: number };
+  books: GoodreadsBook[];
 };
 
-// Decodes all entities in a single left-to-right pass so a literal sequence like
-// "&amp;lt;" (the escaped form of the text "&lt;") isn't re-scanned and unescaped
-// a second time into "<".
-const MAX_UNICODE_CODEPOINT = 0x10ffff;
+class UnknownGoodreadsShelfError extends Error {}
 
-// XML 1.0's Char production (https://www.w3.org/TR/xml/#charsets) — excludes
-// NUL and most other control characters, and the surrogate range, which are
-// invalid in an XML document even though they're valid Unicode code points.
-function isValidXmlCodePoint(codePoint: number): boolean {
-  return codePoint === 0x9
-    || codePoint === 0xa
-    || codePoint === 0xd
-    || (codePoint >= 0x20 && codePoint <= 0xd7ff)
-    || (codePoint >= 0xe000 && codePoint <= 0xfffd)
-    || (codePoint >= 0x10000 && codePoint <= MAX_UNICODE_CODEPOINT);
-}
-
-function codePointToChar(codePoint: number, fallback: string): string {
-  if (!Number.isInteger(codePoint) || !isValidXmlCodePoint(codePoint)) return fallback;
+function goodreadsSession(): string {
   try {
-    return String.fromCodePoint(codePoint);
-  } catch {
-    return fallback;
+    const cookie = getSetting(GOODREADS_SESSION_COOKIE, "");
+    if (cookie) return cookie;
+  } catch (error) {
+    if (!(error instanceof CredentialStorageError)) throw error;
+    throw new Error("The saved Goodreads session could not be read. Replace it in Settings → Goodreads.");
   }
+  throw new Error(SESSION_REQUIRED);
 }
 
-export function decodeXmlEntities(value: string): string {
-  return value.replace(/&(?:(quot|apos|amp|lt|gt)|#(\d+)|#x([0-9a-f]+));/gi, (fullMatch, name?: string, dec?: string, hex?: string) => {
-    if (name) return XML_NAMED_ENTITIES[name.toLowerCase()] ?? fullMatch;
-    if (dec) return codePointToChar(Number(dec), fullMatch);
-    return codePointToChar(parseInt(hex!, 16), fullMatch);
-  });
+function shelfUserId(value: string): string {
+  const id = /^([1-9]\d*)(?:-\S+)?$/.exec(value.trim())?.[1];
+  if (!id) throw new Error("Enter a numeric Goodreads user ID or a profile slug beginning with that ID.");
+  return id;
 }
 
-function parseGoodreadsItems(xml: string, fetchedShelf?: string): GoodreadsBook[] {
-  const books: GoodreadsBook[] = [];
-  const itemRe = /<item>([\s\S]*?)<\/item>/gi;
-  let match;
-  while ((match = itemRe.exec(xml)) !== null) {
-    const item = match[1];
-    const goodreadsId = extractXmlField(item, "book_id");
-    if (!goodreadsId) continue;
+function shelfLink(href: string | undefined, userId: string): ShelfFilter | null {
+  if (!href) return null;
+  const url = URL.parse(href, ORIGIN);
+  const target = /^\/review\/list\/(\d+)(?:-[^/]+)?\/?$/.exec(url?.pathname ?? "")?.[1];
+  if (url?.origin !== ORIGIN || target !== userId) return null;
+  const tag = url.searchParams.get("tag");
+  if (tag) return { key: "tag", name: tag };
+  const shelf = url.searchParams.get("shelf");
+  return shelf ? { key: "shelf", name: shelf } : null;
+}
 
-    const title = extractXmlField(item, "title") ?? "";
-    const author = extractXmlField(item, "author_name");
+function bookDate(candidates: string[], allowMonth = false): string | null {
+  for (const value of candidates) {
+    const monthName = value.match(/\b[A-Z][a-z]{2,8} \d{1,2}, \d{4}\b/g) ?? [];
+    const iso = value.match(/\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:\d{2}))?\b/g) ?? [];
+    const dates = [...iso, ...monthName.map((day) => `${day} UTC`)].map((date) => Date.parse(date)).filter(Number.isFinite)
+      .map((date) => new Date(date).toISOString());
+    if (allowMonth) {
+      const months = value.match(/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?) \d{4}\b/gi) ?? [];
+      for (const month of months) {
+        const date = Date.parse(`${month} UTC`);
+        if (Number.isFinite(date)) dates.push(new Date(date).toISOString().slice(0, 7));
+      }
+    }
+    if (dates.length) return dates.sort().at(-1)!;
+  }
+  return null;
+}
 
-    // Goodreads returns the string "null" when ISBN is absent
-    const rawIsbn10 = extractXmlField(item, "isbn");
-    const rawIsbn13 = extractXmlField(item, "isbn13");
-    const isbn10 = !rawIsbn10 || rawIsbn10 === "null" ? null : rawIsbn10;
-    const isbn13 = !rawIsbn13 || rawIsbn13 === "null" ? null : rawIsbn13;
-    const seriesName = extractXmlField(item, "book_series_title")
-      ?? extractXmlField(item, "series_title")
-      ?? extractXmlField(item, "series_name")
-      ?? extractXmlField(item, "book_series");
-    const seriesNumber = extractXmlField(item, "book_series_position")
-      ?? extractXmlField(item, "series_position")
-      ?? extractXmlField(item, "series_number");
+function normalizeIsbn(value: string, length: 10 | 13): string | null {
+  const compact = value.replace(/[\s-]/g, "").toUpperCase();
+  const valid = length === 10 ? /^\d{9}[\dX]$/ : /^\d{13}$/;
+  return valid.test(compact) ? compact : null;
+}
 
-    // When fetching shelf=all (no fetchedShelf), use the first value from user_shelves
-    // so each book records its primary custom shelf rather than the literal "all".
-    const rawShelf = fetchedShelf ?? extractXmlField(item, "user_shelves");
-    const shelf = (rawShelf ? rawShelf.split(",")[0].trim() : null) ?? "read";
+function parseBook($: CheerioAPI, element: Parameters<CheerioAPI>[0], userId: string, selected: ShelfFilter): GoodreadsBook {
+  const row = $(element);
+  const cell = (field: string) => row.find(`td.field.${field} > .value`);
+  if (REQUIRED_BOOK_CELLS.some((field) => cell(field).length !== 1)) throw new Error(UNEXPECTED_PAGE);
+  const text = (field: string) => cell(field).text().replace(/\s+/g, " ").trim();
+  const titleLink = cell("title").find('a[href*="/book/show/"]').first();
+  const titleAndSeries = (titleLink.attr("title") ?? titleLink.text()).replace(/\s+/g, " ").trim();
+  const bookUrl = URL.parse(titleLink.attr("href") ?? "", ORIGIN);
+  const goodreadsId = /^\/book\/show\/(\d+)(?:[-.]|$)/.exec(bookUrl?.pathname ?? "")?.[1];
+  if (!bookUrl || bookUrl.origin !== ORIGIN || !goodreadsId || !titleAndSeries) throw new Error(UNEXPECTED_PAGE);
 
-    const rawRating = extractXmlField(item, "user_rating");
-    const parsedRating = rawRating ? Number(rawRating) : 0;
-    // 0 means no rating on Goodreads
-    const rating = Number.isFinite(parsedRating) && parsedRating > 0 ? parsedRating : null;
+  const rowShelves = cell("shelves").find("a.shelfLink").toArray()
+    .map((link) => shelfLink($(link).attr("href"), userId))
+    .filter((link) => link !== null);
+  const exclusiveShelf = rowShelves.find((link) => link.key === "shelf")?.name;
+  const shelf = selected.name === ALL_SHELVES ? exclusiveShelf ?? ALL_SHELVES : selected.name;
 
-    const rawReadAt = extractXmlField(item, "user_read_at");
-    const readAt = rawReadAt || null;
-    const dateAdded = extractXmlField(item, "user_date_added")
-      ?? extractXmlField(item, "date_added")
-      ?? null;
-    const updatedAt = extractXmlField(item, "pubDate") ?? readAt ?? dateAdded;
+  const series = /^(.*?)\s+\(([^()]+),\s*#(\d+(?:\.\d+)?)\)$/.exec(titleAndSeries);
+  const author = text("author");
+  // Goodreads lists authors as "Surname, Given Names" on shelf pages.
+  const authorParts = /^([^,]+),\s*([^,]+)$/.exec(author);
+  const ratingCell = cell("rating");
+  // Another member's shelf shows their rating as a text label, while the
+  // editable shelf uses data-rating. The stars in the shelf chooser belong
+  // to the signed-in viewer and must never be read here.
+  const staticRating = ratingCell.find("[title]").toArray()
+    .map((element) => STAR_LABELS.get($(element).attr("title")?.trim().toLowerCase() ?? ""))
+    .find((value) => value !== undefined);
+  const starValue = Number(ratingCell.find("[data-rating]").first().attr("data-rating") ?? staticRating ?? 0);
+  const rating = Number.isFinite(starValue) && starValue > 0 && starValue <= 5 ? starValue : null;
+  const readAt = bookDate([
+    cell("date_read").find("span[title]").toArray().map((span) => $(span).attr("title")).join(" "),
+    text("date_read")
+  ], true);
+  const dateAdded = bookDate([cell("date_added").find("span[title]").first().attr("title") ?? "", text("date_added")]);
+  const updatedAt = bookDate([text("date_updated")]);
+  const cover = URL.parse(cell("cover").find("img").first().attr("src") ?? "", ORIGIN);
+  const coverUrl = cover?.protocol === "https:" && !cover.pathname.includes("nophoto") && cover.pathname !== "/"
+    ? cover.toString()
+    : null;
 
-    // Prefer large image, fall back through medium → small
-    const rawCover = extractXmlField(item, "book_large_image_url")
-      ?? extractXmlField(item, "book_medium_image_url")
-      ?? extractXmlField(item, "book_small_image_url");
-    // Goodreads serves a 1x1 transparent GIF for missing covers — discard those
-    const coverUrl = rawCover && !rawCover.includes("nophoto") ? rawCover : null;
+  return {
+    goodreadsId,
+    title: series?.[1] ?? titleAndSeries,
+    author: authorParts ? `${authorParts[2]} ${authorParts[1]}` : author || null,
+    isbn10: normalizeIsbn(text("isbn"), 10),
+    isbn13: normalizeIsbn(text("isbn13"), 13),
+    seriesName: series?.[2] ?? null,
+    seriesNumber: series?.[3] ?? null,
+    shelf,
+    rating,
+    readAt,
+    dateAdded,
+    updatedAt,
+    bookLink: bookUrl.toString(),
+    coverUrl
+  };
+}
 
-    books.push({
-      goodreadsId,
-      title,
-      author,
-      isbn10,
-      isbn13,
-      seriesName,
-      seriesNumber,
-      shelf,
-      rating,
-      readAt,
-      dateAdded,
-      updatedAt,
-      bookLink: `https://www.goodreads.com/book/show/${goodreadsId}`,
-      coverUrl
+export function parseGoodreadsShelfPage(html: string, userId: string, filter: ShelfFilter): ShelfPage {
+  const $ = load(html);
+  const pageTitle = /^(.+?)[’']s (?:.+ )?books on Goodreads \(([\d,]+) books?\)$/i.exec($("title").text().trim());
+  const username = pageTitle?.[1];
+  const total = Number(pageTitle?.[2]?.replaceAll(",", ""));
+  const sidebar = $("#paginatedShelfList");
+  const selectedLink = $("a.selectedShelf");
+  const booksBody = $("#booksBody");
+  if (!username || !Number.isSafeInteger(total) || sidebar.length !== 1 || selectedLink.length !== 1
+    || (total > 0 ? booksBody.length !== 1 : booksBody.length > 1)) {
+    throw new Error(UNEXPECTED_PAGE);
+  }
+
+  const shelves: ShelfPage["shelves"] = new Map();
+  for (const element of sidebar.find("a[href]").add(selectedLink).toArray()) {
+    const link = $(element);
+    const target = shelfLink(link.attr("href"), userId);
+    const countText = /\(([\d,]+)\)\s*$/.exec(link.text().replace(/[\u200e\u200f]/g, ""))?.[1];
+    const count = Number(countText?.replaceAll(",", ""));
+    if (!target || !Number.isSafeInteger(count)) continue;
+    const previous = shelves.get(target.name);
+    if (previous && (previous.key !== target.key || previous.count !== count)) throw new Error(UNEXPECTED_PAGE);
+    shelves.set(target.name, { ...target, count });
+  }
+
+  const selectedTarget = shelfLink(selectedLink.attr("href"), userId);
+  const selected = shelves.get(filter.name);
+  if (!selectedTarget || selectedTarget.name !== filter.name || !selected || selected.key !== selectedTarget.key) {
+    throw new UnknownGoodreadsShelfError("Goodreads did not return the requested user's shelf. Check the user ID, shelf and sharing settings.");
+  }
+  // The title describes the actual results. The sidebar's All badge can
+  // include entries outside those results, so only use it for discovery.
+  if (selected.name !== ALL_SHELVES && selected.count !== total) throw new Error(UNEXPECTED_PAGE);
+  const books = booksBody.find('tr[id^="review_"]').toArray().map((row) => parseBook($, row, userId, selected));
+  return { username, shelves, selected: { ...selected, count: total }, books };
+}
+
+async function fetchShelfPage(session: string, userId: string, filter: ShelfFilter, page: number, signal?: AbortSignal): Promise<ShelfPage> {
+  signal?.throwIfAborted();
+  const url = new URL(ORIGIN);
+  url.pathname = `/review/list/${userId}`;
+  url.searchParams.set(filter.key, filter.name);
+  url.searchParams.set("per_page", String(PAGE_SIZE));
+  url.searchParams.set("page", String(page));
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { Cookie: session, "User-Agent": "ShelfBridge shelf sync" },
+      redirect: "manual",
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)
     });
+  } catch {
+    throw new Error("Could not reach Goodreads. Try again later.");
   }
-  return books;
+  if (response.status !== 200) {
+    const redirect = URL.parse(response.headers.get("location") ?? "", ORIGIN)?.pathname;
+    await response.body?.cancel().catch(() => {});
+    if (response.status === 401 || ["/user/sign_in", "/user/new"].includes(redirect ?? "")) {
+      throw new Error(SESSION_EXPIRED);
+    }
+    if (response.status === 403) throw new Error("Goodreads denied access. Check the saved session and the tracked shelf's sharing settings.");
+    if (response.status === 202 || response.status === 429) {
+      throw new Error("Goodreads temporarily blocked the shelf request. Try again later.");
+    }
+    throw new Error(`Goodreads returned HTTP ${response.status} while reading the shelf.`);
+  }
+  let html: string;
+  try {
+    html = await response.text();
+  } catch {
+    throw new Error("Goodreads did not return the complete shelf page. Try again later.");
+  }
+  if (/<title>\s*(?:Sign in|Sign up)\b/i.test(html)) throw new Error(SESSION_EXPIRED);
+  return parseGoodreadsShelfPage(html, userId, filter);
 }
 
-function parseGoodreadsUsername(xml: string, fallback: string): string | null {
-  const channelMatch = xml.match(/<channel>([\s\S]*?)<\/channel>/i);
-  const channel = channelMatch?.[1] ?? xml;
-  const title = extractXmlField(channel, "title");
-  if (!title) return null;
+async function fetchCompleteShelf(session: string, id: string, filter: ShelfFilter): Promise<ShelfPage> {
+  let first: ShelfPage;
+  try {
+    first = await fetchShelfPage(session, id, filter, 1);
+  } catch (error) {
+    if (!(error instanceof UnknownGoodreadsShelfError) || filter.key !== "shelf"
+      || filter.name === ALL_SHELVES || STATUS_SHELVES.has(filter.name)) throw error;
+    first = await fetchShelfPage(session, id, { key: "tag", name: filter.name }, 1);
+  }
+  const count = first.selected.count;
+  const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
+  if (pages > MAX_PAGES) throw new Error("The Goodreads shelf exceeds the pagination limit. Saved Goodreads data was kept.");
 
-  const cleaned = title
-    .replace(/['’]s bookshelf:?.*$/i, "")
-    .replace(/['’]s bookshelves:?.*$/i, "")
-    .trim();
-
-  if (!cleaned || cleaned.toLowerCase().includes("goodreads") || cleaned === fallback) return null;
-  return cleaned;
+  const books = new Map<string, GoodreadsBook>();
+  for (let pageNumber = 1; pageNumber <= pages; pageNumber++) {
+    const page = pageNumber === 1 ? first : await fetchShelfPage(session, id, first.selected, pageNumber);
+    const expected = Math.min(PAGE_SIZE, count - (pageNumber - 1) * PAGE_SIZE);
+    if (page.selected.count !== count || page.selected.key !== first.selected.key || page.books.length !== expected) {
+      throw new Error("The Goodreads shelf count changed or a page was incomplete. Saved Goodreads data was kept.");
+    }
+    for (const book of page.books) {
+      if (books.has(book.goodreadsId)) {
+        throw new Error("Goodreads returned duplicate books across a shelf. Saved Goodreads data was kept.");
+      }
+      books.set(book.goodreadsId, book);
+    }
+  }
+  return { ...first, books: [...books.values()] };
 }
 
-export async function fetchShelfPage(
-  userId: string,
-  shelf: string,
-  page: number
-): Promise<{ books: GoodreadsBook[]; hasMore: boolean }> {
-  const url = `https://www.goodreads.com/review/list_rss/${encodeURIComponent(userId)}?shelf=${encodeURIComponent(shelf)}&per_page=200&page=${page}`;
-  const res = await fetchIntegration(url, {
-    headers: { "User-Agent": "ShelfBridge/0.1 (book sync app)" },
-    signal: AbortSignal.timeout(15000)
-  });
+export async function fetchGoodreadsBooksWithSession(session: string, userId: string, shelves?: string[]): Promise<GoodreadsBook[]> {
+  const id = shelfUserId(userId);
+  if (shelves) {
+    const books = new Map<string, GoodreadsBook>();
+    for (const name of shelves) {
+      const shelf = await fetchCompleteShelf(session, id, { key: "shelf", name });
+      for (const book of shelf.books) if (!books.has(book.goodreadsId)) books.set(book.goodreadsId, book);
+    }
+    return [...books.values()];
+  }
 
-  if (res.status === 404) throw new Error("Goodreads user not found or profile is private");
-  if (!res.ok) throw new Error(`Goodreads returned HTTP ${res.status} for shelf "${shelf}"`);
+  const library = await fetchCompleteShelf(session, id, { key: "shelf", name: ALL_SHELVES });
+  if (library.books.every((book) => book.shelf !== ALL_SHELVES)) return library.books;
 
-  const text = await res.text();
-  const books = parseGoodreadsItems(text, shelf);
-  return { books, hasMore: books.length === 200 };
+  // When viewing another account the All view can show the viewer's shelves
+  // instead of the tracked member's. Goodreads links exclusive shelves
+  // (including custom ones) with shelf= and overlapping tags with tag=.
+  // Keep All authoritative for membership and recover state from the shelves.
+  const books = new Map(library.books.map((book) => [book.goodreadsId, book]));
+  const classified = new Set<string>();
+  for (const shelf of library.shelves.values()) {
+    if (shelf.name === ALL_SHELVES || shelf.key !== "shelf" || shelf.count === 0) continue;
+    const snapshot = await fetchCompleteShelf(session, id, shelf);
+    for (const book of snapshot.books) {
+      if (classified.has(book.goodreadsId) || !books.has(book.goodreadsId)) {
+        throw new Error("The Goodreads library changed across shelves. Saved Goodreads data was kept.");
+      }
+      classified.add(book.goodreadsId);
+      books.set(book.goodreadsId, book);
+    }
+  }
+  return [...books.values()].map((book) => book.shelf === ALL_SHELVES ? { ...book, shelf: "all" } : book);
 }
-
-export const GOODREADS_MANDATORY_SHELVES = ["read", "currently-reading", "to-read", "did-not-finish"];
 
 export async function fetchAllGoodreadsBooks(userId: string, shelves?: string[]): Promise<GoodreadsBook[]> {
-  const allBooks: GoodreadsBook[] = [];
-  const seenIds = new Set<string>();
-
-  const shelvesToFetch = shelves ?? GOODREADS_MANDATORY_SHELVES;
-  for (const shelf of shelvesToFetch) {
-    let page = 1;
-    let hasMore = true;
-    while (hasMore) {
-      const { books, hasMore: more } = await fetchShelfPage(userId, shelf, page);
-      for (const book of books) {
-        if (!seenIds.has(book.goodreadsId)) {
-          seenIds.add(book.goodreadsId);
-          allBooks.push(book);
-        }
-      }
-      hasMore = more;
-      page++;
-      if (hasMore) await new Promise((r) => setTimeout(r, 300));
-    }
-  }
-
-  // When no shelf filter is configured, also fetch shelf=all to capture books that
-  // are only on custom shelves and never appear in the mandatory shelf feeds.
-  // Parses user_shelves from each item (first value) so we record the actual shelf.
-  // Books already seen from mandatory shelves are skipped via seenIds.
-  if (!shelves) {
-    try {
-      let page = 1;
-      let hasMore = true;
-      while (hasMore) {
-        const url = `https://www.goodreads.com/review/list_rss/${encodeURIComponent(userId)}?shelf=all&per_page=200&page=${page}`;
-        const res = await fetchIntegration(url, {
-          headers: { "User-Agent": "ShelfBridge/0.1 (book sync app)" },
-          signal: AbortSignal.timeout(15000)
-        });
-        if (!res.ok) break;
-        const text = await res.text();
-        // Pass no fetchedShelf so parseGoodreadsItems reads user_shelves from each item
-        const books = parseGoodreadsItems(text);
-        let added = 0;
-        for (const book of books) {
-          if (!seenIds.has(book.goodreadsId)) {
-            seenIds.add(book.goodreadsId);
-            allBooks.push(book);
-            added++;
-          }
-        }
-        hasMore = books.length === 200;
-        page++;
-        if (hasMore) await new Promise((r) => setTimeout(r, 300));
-        if (added === 0 && books.length > 0) break; // All already seen, no need to continue
-      }
-      logger.info("Goodreads shelf=all fetch complete", { userId, total: allBooks.length });
-    } catch (err) {
-      // shelf=all may not be supported on all profiles — non-fatal
-      logger.warn("Goodreads shelf=all fetch failed (custom shelf books may be missed)", { userId, error: err });
-    }
-  }
-
-  logger.info("Goodreads shelves fetched", { userId, shelves: shelves ?? "all+mandatory", count: allBooks.length });
-  return allBooks;
+  return fetchGoodreadsBooksWithSession(goodreadsSession(), userId, shelves);
 }
 
-const MANDATORY_SHELVES = new Set(GOODREADS_MANDATORY_SHELVES);
-
-function extractShelvesList(itemXml: string): string[] {
-  // user_shelves contains comma-separated shelf names for this book
-  const raw = extractXmlField(itemXml, "user_shelves");
-  if (!raw) return [];
-  return raw.split(",").map((s) => s.trim()).filter(Boolean);
-}
-
-// Fetch all custom (non-mandatory) shelf names for a user.
-// Strategy: fetch shelf=all (every book regardless of exclusive shelf) and collect
-// shelf names from user_shelves. Falls back to paginating mandatory shelves if
-// shelf=all is unsupported. Books shelved only under a custom shelf (never touched
-// the mandatory ones) will only appear via shelf=all.
 export async function fetchGoodreadsCustomShelves(userId: string): Promise<string[]> {
-  const customShelves = new Set<string>();
-
-  async function drainShelf(shelf: string): Promise<boolean> {
-    let page = 1;
-    let hasMore = true;
-    let anyBooks = false;
-    while (hasMore) {
-      const url = `https://www.goodreads.com/review/list_rss/${encodeURIComponent(userId)}?shelf=${encodeURIComponent(shelf)}&per_page=200&page=${page}`;
-      const res = await fetchIntegration(url, {
-        headers: { "User-Agent": "ShelfBridge/0.1 (book sync app)" },
-        signal: AbortSignal.timeout(15000)
-      });
-      if (!res.ok) return false;
-      const text = await res.text();
-      const itemRe = /<item>([\s\S]*?)<\/item>/gi;
-      let match;
-      let count = 0;
-      while ((match = itemRe.exec(text)) !== null) {
-        anyBooks = true;
-        count++;
-        for (const name of extractShelvesList(match[1])) {
-          if (!MANDATORY_SHELVES.has(name)) customShelves.add(name);
-        }
-      }
-      hasMore = count === 200;
-      page++;
-      if (hasMore) await new Promise((r) => setTimeout(r, 300));
-    }
-    return anyBooks;
-  }
-
-  // shelf=all returns every book the user has shelved, regardless of exclusive shelf.
-  // This is the only way to discover shelves that have no overlap with mandatory shelves.
-  let usedAll = false;
-  try {
-    usedAll = await drainShelf("all");
-  } catch {
-    usedAll = false;
-  }
-
-  // Fall back to mandatory shelves if shelf=all returned nothing or failed
-  if (!usedAll) {
-    for (const shelf of ["read", "currently-reading", "to-read"]) {
-      try { await drainShelf(shelf); } catch { /* non-fatal */ }
-    }
-  }
-
-  logger.info("Goodreads custom shelves discovered", { userId, count: customShelves.size, method: usedAll ? "all" : "mandatory-shelves" });
-  return Array.from(customShelves).sort();
+  const page = await fetchShelfPage(goodreadsSession(), shelfUserId(userId), { key: "shelf", name: ALL_SHELVES }, 1);
+  return [...page.shelves.keys()].filter((name) => name !== ALL_SHELVES && !STATUS_SHELVES.has(name)).sort();
 }
 
 export async function testGoodreadsUser(userId: string): Promise<TestResult> {
-  if (!userId?.trim()) return { ok: false, message: "No user ID provided" };
+  if (!userId.trim()) return { ok: false, message: "No Goodreads user ID provided." };
   try {
-    const url = `https://www.goodreads.com/review/list_rss/${encodeURIComponent(userId)}?shelf=read&per_page=1`;
-    const res = await fetchIntegration(url, {
-      headers: { "User-Agent": "ShelfBridge/0.1 (book sync app)" },
-      signal: AbortSignal.timeout(12000)
-    });
-    if (res.status === 404) return { ok: false, message: "Goodreads user not found or profile is private" };
-    if (!res.ok) return { ok: false, message: `Goodreads returned HTTP ${res.status}` };
-    const text = await res.text();
-    if (!text.includes("<rss") && !text.includes("<channel")) {
-      return { ok: false, message: "Unexpected response from Goodreads — profile may be private" };
+    const page = await fetchShelfPage(goodreadsSession(), shelfUserId(userId), { key: "shelf", name: ALL_SHELVES }, 1);
+    return { ok: true, message: `Goodreads shelves are accessible for ${page.username}.`, username: page.username };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "Could not read Goodreads shelves." };
+  }
+}
+
+
+export async function verifyGoodreadsSessionAccess(
+  session: string, tracked: { userId: string; shelf: string | null }[], signal: AbortSignal = AbortSignal.timeout(45_000)
+): Promise<void> {
+  signal.throwIfAborted();
+  const response = await fetch(ORIGIN, {
+    headers: { Cookie: session, "User-Agent": "ShelfBridge shelf sync" },
+    redirect: "manual",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)])
+  });
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("Goodreads sign-in could not be verified.");
+  }
+  const html = await response.text();
+  if (!html.includes(":signed_in'") && !html.includes('"authContextParams":{"signedIn":true')) {
+    throw new Error("Goodreads sign-in could not be verified.");
+  }
+
+  for (const { userId, shelf } of tracked) {
+    const id = shelfUserId(userId);
+    const name = shelf?.trim() || ALL_SHELVES;
+    try {
+      await fetchShelfPage(session, id, { key: "shelf", name }, 1, signal);
+    } catch (error) {
+      if (!(error instanceof UnknownGoodreadsShelfError) || name === ALL_SHELVES || STATUS_SHELVES.has(name)) throw error;
+      await fetchShelfPage(session, id, { key: "tag", name }, 1, signal);
     }
-    const username = parseGoodreadsUsername(text, userId);
-    return {
-      ok: true,
-      message: username ? `Goodreads profile found for ${username}` : `Goodreads profile found for ID ${userId}`,
-      ...(username ? { username } : {})
-    };
-  } catch (err) {
-    logger.warn("Goodreads user test failed", { error: err });
-    return { ok: false, message: err instanceof Error ? err.message : String(err) };
   }
 }

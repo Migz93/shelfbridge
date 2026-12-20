@@ -8,11 +8,20 @@ no Jest/Vitest, no mocking library. Tests either exercise a real, isolated SQLit
 database (via `tests/server/test-db.ts`) or run the sync engine with hand-rolled
 fake adapters standing in for Hardcover/Grimmory/Goodreads/Chaptarr HTTP calls.
 
+## Validation Scope
+
+Run the required checks and choose additional coverage for behavior affected
+by the change, including its impact on existing callers and data. See the
+[independent review loop](AGENTS.md#the-independent-review) for review scope
+and clearance. A quick, directly related cleanup can be included when its
+effect is easy to verify. Briefly report unrelated issues for follow-up so
+validation stays focused on the task.
+
 ## Docker Pull Request Checks
 
 | Workflow check | What it checks |
 |---|---|
-| Docker AMD64 build and startup | Production Docker build, fresh unconfigured startup, container health and HTTP endpoint, SQLite native module, writable `/config`, and non-root app process |
+| Docker AMD64 build and startup | Production Docker build, fresh unconfigured startup, container health and HTTP endpoint, SQLite native module, writable `/config`, non-root app process, graceful stop and restart using the same storage |
 | Docker ARM64 build | Production Docker build under QEMU for `linux/arm64`; startup is not tested |
 
 These run automatically on pull requests without publishing images. Builds need
@@ -207,6 +216,7 @@ so all tests start already authenticated.
 | Backup directory permissions | `backupBeforeMigrating` locks `<data dir>/backups/` down to owner-only (`0o700`) even when the directory already existed with looser permissions from before this hardening shipped — `mkdirSync`'s `mode` alone is a no-op on an existing directory, so this is only correct if it's backed by an explicit `chmodSync` |
 | Downgrade guard | `getPendingMigrations`/`runMigrations` reject a database whose `user_version` is newer than this build's `LATEST_MIGRATION_VERSION`, instead of silently seeing nothing pending and booting into an unknown schema |
 | Schema equivalence | The flattened baseline (migration 1, a fresh install) and a full legacy `v3`→`v14` chain plus handover produce the same set of tables, columns (including primary-key ordinal), indexes (including implicit ones from inline `UNIQUE`/PK constraints, compared by shape rather than their creation-order-dependent name), foreign keys, and views/triggers — order-independent, so this catches the baseline silently drifting from what the legacy chain actually produces |
+| Credential migration | Rolls back a failed conversion, verifies the database-only restore with all credential types, checks isolation and tamper detection, and rejects missing keys and backups from the separate-key format |
 | Duplicate-key normalization migration | Migration 7 rebuilds existing persisted duplicate keys with NFC-normalized text, so decomposed and composed Unicode titles continue to match |
 
 ### `tests/server/book-identity.test.ts` — Identity reconciliation
@@ -314,11 +324,26 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 |---|---|
 | Ownership resolution | Active, finished, and Audiobookshelf-owned siblings select one safe owner for a shared Hardcover record without input-order dependence. |
 
-### `tests/server/goodreads-xml.test.ts` — Goodreads XML decoding
+### `tests/server/goodreads-browser.test.ts` — Goodreads sign-in network restrictions
 
-| Test | What it checks |
+| Check | Coverage |
 |---|---|
-| XML entities | Named and numeric XML entities decode once while invalid or out-of-range code points stay safe. |
+| Browser egress | Allows the configured HTTPS sign-in and asset hosts and rejects local addresses, unrelated hosts and ports |
+| Browser proxy lifetime | Denies a loopback tunnel and stops accepting connections after browser cleanup |
+| Blocked sign-in navigation | Reports the HTTP error and manual fallback |
+| Shutdown during stalled context creation | Closes the assigned Chromium browser before waiting for stalled setup and rejects the interrupted sign-in. |
+
+### `tests/server/goodreads-shelves.test.ts` — Signed-in Goodreads shelf snapshots
+
+| Check | Coverage |
+|---|---|
+| Shared shelf data | Reads the tracked member's star rating and month-only date, book and series details, ISBNs, and cover |
+| 274-book shelf | Fetches three pages, switches to Goodreads' canonical tag filter, and sends the session only to Goodreads |
+| Invalid snapshots | Rejects missing rows, repeated books, changing totals, and wrong-profile pages |
+| Expired session | Reports that the saved session needs replacing without forwarding it |
+| Session verification | Rejects anonymous sessions even when a tracked shelf is publicly accessible |
+| Cancelled verification | Starting another tracked shelf stops after the verification signal aborts |
+| Full library | Uses the All view's result count and recovers read state from the member's exclusive shelf pages |
 
 ### `tests/server/grimmory-state.test.ts` — Grimmory state ownership conflicts
 
@@ -344,6 +369,7 @@ Covers pipelined requests at and beyond the limit, one warning per client/window
 |---|---|
 | Settings, profiles, and sync request schemas | Invalid booleans, retention values, conflict strategies, malformed connections, and profile IDs are rejected before a route can access the database; accepted integration URLs are returned in canonical form while blanks still clear saved values |
 | Connection tests, job controls, and book actions | Malformed test payloads, schedule intervals, and external-ID write sources are rejected |
+| Goodreads cookie validation | Rejects embedded newlines and an empty Cookie label while accepting a complete header or an explicit empty value |
 | Mutating route IDs | Book-action IDs must be complete positive integers, not permissive `parseInt` prefixes |
 | Route validation contract | A malformed settings mutation returns the documented structured 400 response before database access |
 | Mapping request schemas | Malformed Goodreads and Hardcover mappings are rejected before replacement |
@@ -412,6 +438,8 @@ Runs `runSyncImpl` end-to-end against a real (isolated) SQLite database with fak
 | Test | What it checks |
 |---|---|
 | No connections configured | Completes successfully, writes nothing, never calls an adapter |
+| Unused unreadable credentials | A saved credential for Audiobookshelf, Grimmory or Chaptarr with no URL does not stop a configured Hardcover sync |
+| Unreadable configured credentials | An unreadable Grimmory, Audiobookshelf or Chaptarr credential preserves existing source data and allows independent integrations to continue |
 | Hardcover fetch failure | Skips book and library-data writes, records a `source_unavailable` sync event, and marks the run `error` |
 | Hardcover-only sync | Writes `book_sources` + `user_book_states`; re-running with the same fetched data is idempotent (no duplicate rows or modification-time bump) |
 | Dry run | Computes and caches the resolved decision locally but never calls the Grimmory write adapter |
@@ -434,7 +462,7 @@ Runs `runSyncImpl` end-to-end against a real (isolated) SQLite database with fak
 | A `'shared'` row survives incomplete Grimmory credentials | A user clearing or partially editing saved Grimmory credentials likewise leaves no trustworthy snapshot; an existing `'shared'` row is preserved rather than treating the incomplete configuration as evidence that its sibling was removed. |
 | A `'shared'` row is cleaned up after Grimmory removal | Deleting the Grimmory connection record is an explicit removal signal, so a later sync can safely prune a previously justified `'shared'` row instead of preserving it indefinitely. |
 | A Grimmory outage defers Owned-list handling only when a `'shared'` row is being preserved | With a preserved `'shared'` row in play, a Grimmory outage that also surfaces a would-be-justified Owned-list entry must not create a competing `'owned'` row alongside it (primary + shared + owned all at once) — Owned-list handling is deferred for that book until Grimmory data is trustworthy again. A profile with no Grimmory connection at all is unaffected, since it never has a `'shared'` row to defer around. |
-| A Grimmory outage does not flip an already-deferred local-only state back to UNREAD | `upsertLocalOnlyHardcoverState`'s `hasOwnActivity` is forced `false` for the whole run whenever Grimmory is unreachable, which is indistinguishable from "genuinely no activity" — without a direct `grimmoryAvailable` check, a finished sibling correctly showing `status = null` (deferring to its own real Grimmory activity) would get flipped to `UNREAD` on every transient outage. An existing state is now left untouched during an outage instead. |
+| A Grimmory outage does not flip an already-deferred local-only state back to UNREAD | `upsertLocalOnlyHardcoverState`'s `hasOwnActivity` is forced `false` for the whole run whenever Grimmory is unreachable, which is indistinguishable from "genuinely no activity" — without a direct `grimmoryAvailable` check, a finished sibling correctly showing `status = null` (deferring to its own real Grimmory activity) would get flipped to `UNREAD` on every transient outage. The existing state stays intact during an outage or when the saved password cannot be decrypted. The credential failure also defers new Goodreads-only records. |
 
 Adapters not relevant to a given test are left unimplemented via `createFakeAdapters` (`test-helpers.ts`), which makes any unexpected call throw immediately instead of failing confusingly deep inside `runSyncImpl`.
 
@@ -453,9 +481,11 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 
 | Test | What it checks |
 |---|---|
-| Changed Goodreads shelf | A changed Goodreads shelf writes its mapped status to the matched Grimmory book and persists local state. |
+| Changed Goodreads shelf | A newer Goodreads update writes the mapped status and rating. An unknown update time only permits a write when Grimmory lacks a timestamp. |
+| Session replacement mid-sync | A session change during a Grimmory write stops further writes and imports from the stale snapshot. |
 | Matched-book ISBN update reconciled | A matched Goodreads book's newly-reported ISBN — not just newly-created sources — is reconciled, merging it with the existing book that now shares that ISBN. |
 | Invalid ISBN enrichment isolation | A checksum-invalid ISBN cannot attach an incoming Goodreads book to an unrelated existing source. |
+| Verified shelf removal | A failed fetch or dry run keeps memberships. A complete named shelf can prune its own missing entries and preserves other shelves and book identities. |
 
 ### `tests/server/chaptarr-orphan-cleanup.test.ts` — Chaptarr source removal cleanup
 
@@ -490,8 +520,20 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 | Test | What it checks |
 |---|---|
 | Scoped duplicate lookup | `GET /api/books/:id` scopes `fetchRows` to the requested book and its duplicate candidates, not the whole catalog. |
+| Goodreads Chaptarr action | Profile-filtered books qualify for the Chaptarr action while another profile has active Goodreads membership. Retained links alone do not qualify. |
 | Merge validation | The merge endpoint rejects a pair that isn't a live probable-duplicate match. |
 | Scoped delete cleanup | `DELETE /api/books/:id` cleans up only the deleted book's own `image_cache` rows (via `cleanupImageCacheForSourceIds`), leaving unrelated orphaned rows for the daily full reconcile rather than scanning the whole cache table on the request's hot path. |
+
+### `tests/server/profile-connections.test.ts` — Profile connection tests
+
+Checks the Grimmory connection-test response contract against successful and
+malformed upstream login responses. Exercises saving, replacing, omitting and
+clearing credentials, plus connection tests and Hardcover lists with fake
+integration responses. Verifies that editors remain available to replace
+unreadable Hardcover and Chaptarr credentials. A Goodreads test that started
+before a session replacement cannot change the saved connection status. Cookie saves
+require a trusted forwarded HTTPS request or an explicitly loopback-bound listener.
+Rejected saves preserve the revision, and each successful save or clear changes it.
 
 ### `tests/server/profiles-hardcover-disable.test.ts` — Hardcover connection disable
 
@@ -502,6 +544,12 @@ Adapters not relevant to a given test are left unimplemented via `createFakeAdap
 ### `tests/server/bookIdentity.bench.test.ts` — Reconciliation benchmarks
 
 Informational timing at small/medium/large synthetic library sizes (documents reconciliation cost, not a hard pass/fail gate), plus one scaling assertion: a scoped reconcile against a large pre-reconciled catalog completes well under the cost of a full reconcile of that catalog, with a generous margin to avoid flaking on a slow runner.
+
+### `tests/server/shutdown.test.ts` — Graceful shutdown
+
+| Test | What it checks |
+|---|---|
+| Shutdown lifecycle | Active jobs drain, manual and timer rejection is reported, work spawned by failed parallel requests and queued cover-cache tasks drains, new browser sign-ins are blocked, discarded stalled cover responses are released, and signals are idempotent, bounded and close active keep-alive connections. |
 
 ### Known gaps
 
@@ -631,7 +679,7 @@ When a test is agreed and written, add a row for it in the relevant table above.
 ## Manual Smoke Test
 
 1. Before running checks, record the source revision and planned candidate
-   tag in a task section in the Docker host checkout's ignored `LOCAL.md`.
+   tag in the private task record.
    Identify the task by branch or PR and a unique test ID. Create the file if
    absent and preserve other entries. Verify that the build context matches
    the recorded revision after applying the Docker ignore rules. If it differs,
@@ -714,8 +762,10 @@ When a test is agreed and written, add a row for it in the relevant table above.
 ### Disposable test cleanup
 
 Clean up after validation and check for leftovers at PR close or cancellation.
-Read the task section in the Docker host checkout's `LOCAL.md` even if a
-different chat created the resources. Check exact names or IDs and concurrent
+Follow [Docker cleanup at task closeout](AGENTS.md#docker-cleanup-at-task-closeout)
+for generated devcontainer images, the dependency volume, candidate images
+and builder cache. Read the private task record even if a different chat
+created the resources. Check exact names or IDs and concurrent
 use before removing anything. Before removing a configured E2E instance,
 confirm new scheduled and manual integration runs are prevented throughout
 the active-job check and container removal. Then check its active integration
@@ -725,21 +775,22 @@ its storage, and the task record, and report the deferred cleanup.
 Otherwise, remove only the task's smoke and E2E containers with
 `docker rm -fv`, then remove its recorded disposable volumes if unused.
 Close only the task's recorded SSH forwards. At closeout, check
-task candidate tags against the live and rollback image IDs. Remove only
+task candidate tags against the live image ID and any retained recovery images. Remove only
 unused task tags that are no longer needed for a pending deployment or review.
 Preserve resources whose ownership or use is unclear. A shared name prefix
 alone does not establish ownership. Keep the task record until cleanup is
 verified, including entries for any resources whose cleanup was deferred.
-Keep the separate `Live recovery` entry and its rollback tag according to
+Keep the separate `Live recovery` entry according to
 [live replacement and verification](#live-replacement-and-verification).
 
 ### Live replacement and verification
 
 Before stopping or removing the live container, write a separate
-`Live recovery` entry in the Docker host checkout's ignored `LOCAL.md`.
-Link it to the task and record the live name, prior and candidate image IDs,
-the `<app>:rollback-<id>` tag, and the deployment method. Record non-secret
-settings and reference existing secure sources for credentials.
+`Live recovery` entry in private task storage.
+Record the live name, prior and candidate image IDs, deployment method, and
+any available source revision and digest-pinned GHCR reference for the prior
+image. Record non-secret settings and reference existing secure sources for
+credentials.
 
 Before replacement, assess pending database migrations and whether the prior
 image can use the resulting schema. Record that assessment and the owner's
@@ -765,9 +816,23 @@ usable recovery path is established. Restoring data requires owner approval.
   working directory, active profiles, any environment file paths, and
   runtime overrides.
 
-Before stopping live, verify the record and its secure sources can recreate
-the service. Apply the rollback tag to the recorded prior image and verify it
-resolves to that ID. Follow [disposable test cleanup](#disposable-test-cleanup)
+Before stopping live, verify that the recorded settings and secure sources can
+recreate the service. Verify and record a compatible rollback source. For a
+published GHCR image, record its full digest-pinned reference
+(`ghcr.io/owner/image@sha256:...`). Record the source revision when available.
+For a local rebuild, record the exact known-good commit, ensure it remains
+reachable from a durable Git ref, and verify that the required build inputs
+are available for the deployment platform. If neither path is usable, stop
+and resolve the gap before replacement. Roll back by pulling the recorded GHCR
+image reference or rebuilding from the recorded commit. Build inputs can change
+independently of Git, so a rebuild can produce a different image. Verify compatibility with the
+intended data state and smoke-test the exact rebuilt image with disposable
+storage before using it for live recovery. Do not create rollback tags or
+retain local images or stopped containers solely for rollback.
+
+Record the expected deployment labels from the live container and any owner-approved changes. Follow the local runbook for host backup integration.
+
+Follow [disposable test cleanup](#disposable-test-cleanup)
 before replacing the live app. If configured E2E cleanup is deferred, preserve
 the instance and storage, report the reason, and wait for the owner's decision
 before live replacement.
@@ -790,18 +855,17 @@ Apply this policy to standalone and Compose deployments.
   Recreate only that service with pulls and builds disabled. Use the same
   file list and project settings for subsequent operations.
 
-Verify the image ID, Docker health, HTTP health, and relevant app behaviour.
-If verification fails, report the failure and keep the prior image available.
-For an approved rollback with compatible live data, apply the same deployment
-authorization policy above. Stop and remove the failed replacement if it
-exists, preserving its data. Recreate the live container from the recorded
-rollback tag and settings through the same deployment method. For Compose,
-set the recorded persistent image override to the rollback tag and use the
-recorded file list and project settings to recreate the service. Repeat the
-health checks. Preserve the recovery entry,
-the settings it references, and the rollback tag during task closeout.
-Remove the entry and tag only after the owner confirms fallback is no longer
-needed and the tag is verified unused.
+Verify the image ID, Docker health, HTTP health, relevant app behaviour, and
+the expected deployment labels. If verification fails, report the failure and
+preserve the recovery record. Use the recorded runtime settings and a verified
+compatible image or backup for any approved recovery. For Compose, update the
+deployment-local image override and use the recorded files and project settings.
+Repeat the health and label checks after recovery.
+
+After replacement passes verification, keep the private recovery record and
+confirm the recorded rollback source and any required compatible data backup
+are still available before removing unused superseded task-owned image
+references. Follow [Docker cleanup at task closeout](AGENTS.md#docker-cleanup-at-task-closeout).
 
 Check configured behaviour separately from disposable startup. When relevant,
 verify that the dashboard and Settings load, that unauthenticated routes return

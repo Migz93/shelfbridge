@@ -28,6 +28,21 @@ and recreating the container with its existing startup and scheduled jobs.
 Proceed without separate confirmation about manual jobs or schedule changes.
 An idle window is not required; running jobs may be interrupted.
 
+### Graceful shutdown
+
+ShelfBridge handles SIGTERM and SIGINT by closing the HTTP listener, stopping
+scheduled and manual job starts, and waiting for already accepted requests
+and background work. The Goodreads sign-in browser is closed and active or queued cover-cache and
+profile-sync work is drained. Startup recovery handles interrupted sync records.
+Once drained, it closes SQLite and ends logging, then exits with status 0.
+If work cannot finish within 50 seconds, the process exits with status 1 without
+closing SQLite underneath running work.
+
+Use a Docker stop timeout of at least 60 seconds (`--stop-timeout 60` for
+standalone containers, `stop_grace_period: 60s` for Compose). For an existing
+container, `docker stop --timeout 60 shelfbridge` supplies the grace period for that
+stop. A nonzero exit status indicates an incomplete shutdown.
+
 ## Persistent Data
 
 Everything ShelfBridge keeps — config, SQLite database, image cache, logs — lives in `/config`,
@@ -87,10 +102,9 @@ distributions) blocks creating such a link without access to the target.
 
 ## Base Image Pinning
 
-The `Dockerfile` pins `node:22-trixie-slim` by digest so a rebuild can't
-silently pull a different toolchain under the same tag. Bumping it is a
-deliberate step — resolve the new digest and replace it in all four `FROM`
-lines:
+All stages inherit the same `base` stage, which pins `node:22-trixie-slim`
+by digest and applies the Debian glibc security update. To refresh the Node
+image, resolve the new digest and update the base stage's `FROM` line:
 
 ```bash
 docker buildx imagetools inspect node:22-trixie-slim
@@ -102,3 +116,59 @@ When ShelfBridge runs behind a reverse proxy such as Nginx, Traefik, or Caddy,
 enable **Settings → General → Network → Trust Proxy** and restart the container.
 This makes Express trust one proxy hop so rate limiting uses the real client IP
 from `X-Forwarded-For` headers without accepting arbitrary proxy chains.
+
+## Goodreads sign-in
+
+Browser sign-in needs Chromium's namespace sandbox. For Docker, use the
+[Playwright seccomp profile](https://playwright.dev/docs/docker#crawling-and-scraping)
+for browsers running as a non-root user. Download its
+[`seccomp_profile.json`](https://raw.githubusercontent.com/microsoft/playwright/v1.65.1/utils/docker/seccomp_profile.json)
+on the Docker host and pass `--security-opt seccomp=/absolute/path/seccomp_profile.json`
+to Docker, or add the same `seccomp=/absolute/path/seccomp_profile.json` entry
+under `security_opt` in Compose. The host must support unprivileged user
+namespaces. If Chromium cannot start with its sandbox, browser sign-in is
+unavailable and **Manual session setup** remains available over secure transport.
+Regular Goodreads sync uses the saved session without Chromium.
+
+Goodreads sign-in and new manual session values require one of these
+connections:
+
+- **HTTPS through a reverse proxy.** Enable **Trust Proxy**, point
+  `SHELFBRIDGE_GOODREADS_TRUSTED_PROXY` at the immediate proxy's IP address as
+  seen by ShelfBridge, and have the proxy set `X-Forwarded-Proto` to `https`
+  for HTTPS requests. Give the proxy a stable address and restrict the backend
+  port to that proxy.
+- **Local HTTP.** Set `SHELFBRIDGE_BIND_ADDRESS` to `127.0.0.1` or `::1`
+  and connect locally. This binds the application itself to loopback. In Docker,
+  loopback refers to the container's own network namespace.
+
+An explicit session removal is available even when adding a credential requires
+a secure connection.
+
+## Credential backup and restore
+
+Use a consistent SQLite snapshot, such as one produced by SQLite's backup API
+or `VACUUM INTO`. For a filesystem copy, stop ShelfBridge and verify the WAL
+has been checkpointed before copying the database file. Copying the main file
+alone while ShelfBridge is writing can miss committed changes. A consistent
+snapshot taken after the upgrade contains the key and encrypted integration
+credentials together. No separate key file or environment variable is needed.
+
+Migration 8 changes stored credentials to encrypted values in one transaction.
+The pre-migration snapshot and other older backups may contain plaintext.
+SQLite's secure-delete mode reduces plaintext remnants in pages rewritten
+during the migration. Older WAL frames, filesystem snapshots and backups may
+still contain plaintext, so protect those copies and follow your backup
+retention policy.
+
+To roll back to a build that predates migration 8, stop ShelfBridge and restore
+a compatible pre-upgrade snapshot before starting the older build. The older
+build cannot open the newer schema. Restoring the snapshot also reverts
+database changes made after it was taken.
+
+Early versions that used a separate credential key require a backup and its
+original key to be restored together with the matching older build. Recover
+those credentials there, then re-enter them into a current instance or use
+the compatible migration procedure for that historical release. A current
+backup whose integration key is missing requires a complete backup that
+contains its matching key.

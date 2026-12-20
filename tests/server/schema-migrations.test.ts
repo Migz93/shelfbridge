@@ -10,17 +10,28 @@ import {
   ForeignKeyViolationError,
   getPendingMigrations,
   LATEST_MIGRATION_VERSION,
+  migrations,
   runGuardedStep,
   runMigrations,
   runTransactionalStep
 } from "../../src/server/db/migrations.js";
+import { CHAPTARR_API_KEY, decryptCredential, readCredentialKey } from "../../src/server/security/credentials.js";
 import { createTestDatabase } from "./test-db.js";
-import { logger } from "../../src/server/logger.js";
+import { getRecentLogs, logger } from "../../src/server/logger.js";
 
 function openRawDb(): { db: BetterSqlite3.Database; dataDir: string; cleanup: () => void } {
   const dataDir = mkdtempSync(path.join(os.tmpdir(), "shelfbridge-migration-test-"));
   const db = new BetterSqlite3(path.join(dataDir, "test.db"));
   return { db, dataDir, cleanup: () => { db.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+}
+
+function migrateThrough(db: BetterSqlite3.Database, version: number): void {
+  for (const migration of migrations.filter((entry) => entry.version <= version)) {
+    db.transaction(() => {
+      migration.up(db);
+      db.pragma(`user_version = ${migration.version}`);
+    })();
+  }
 }
 
 /**
@@ -594,12 +605,11 @@ test("getPendingMigrations/runMigrations reject a database newer than this build
 });
 
 test("migration 7 rebuilds duplicate keys using NFC-normalized text", () => {
-  const { db, cleanup } = createTestDatabase();
+  const { db, cleanup } = openRawDb();
   try {
+    migrateThrough(db, 6);
     const bookId = Number(db.prepare("INSERT INTO books (title, author, duplicate_title_key, duplicate_author_key) VALUES (?, ?, ?, ?)")
       .run("Cafe\u0301", "Auteur", "stale-title", "stale-author").lastInsertRowid);
-    db.pragma("user_version = 6");
-
     runMigrations(db);
 
     const row = db.prepare("SELECT duplicate_title_key, duplicate_author_key FROM books WHERE id = ?").get(bookId) as
@@ -836,5 +846,100 @@ test("schema equivalence: a fresh install (migration 1) and a full legacy v3-v14
   } finally {
     fresh.cleanup();
     legacy.cleanup();
+  }
+});
+
+test("credential migration rolls back and restores all stored credentials from a SQLite snapshot", () => {
+  const { db, dataDir, cleanup } = openRawDb();
+  try {
+    db.pragma("journal_mode = WAL");
+    migrateThrough(db, 7);
+    db.exec(`
+      INSERT INTO profiles (id, display_name) VALUES (1, 'First'), (2, 'Second');
+      INSERT INTO grimmory_connections (profile_id, password, refresh_token)
+        VALUES (1, 'grimmory-secret', 'retained-refresh'), (2, '', NULL);
+      INSERT INTO hardcover_connections (profile_id, api_token) VALUES (1, 'hardcover-secret');
+      INSERT INTO audiobookshelf_connections (profile_id, api_key) VALUES (1, 'audiobookshelf-secret');
+      INSERT INTO app_settings (key, value) VALUES ('chaptarr.apiKey', 'chaptarr-secret'), ('auth.passwordHash', 'keep-hash');
+      CREATE TRIGGER block_credential_update BEFORE UPDATE OF value ON app_settings
+        WHEN OLD.key = 'chaptarr.apiKey' BEGIN SELECT RAISE(ABORT, 'simulated migration failure'); END;
+    `);
+
+    assert.throws(() => runMigrations(db), /simulated migration failure/);
+    assert.equal(db.pragma("user_version", { simple: true }), 7);
+    assert.throws(() => readCredentialKey(db), /key is missing or invalid/);
+    assert.deepEqual(db.prepare("SELECT password, refresh_token FROM grimmory_connections ORDER BY profile_id").all(), [
+      { password: "grimmory-secret", refresh_token: "retained-refresh" },
+      { password: "", refresh_token: null }
+    ]);
+
+    db.exec("DROP TRIGGER block_credential_update");
+    initSchema(db);
+
+    const snapshotPath = path.join(dataDir, "snapshot.db");
+    db.prepare("VACUUM INTO ?").run(snapshotPath);
+    const restored = new BetterSqlite3(snapshotPath);
+    try {
+      initSchema(restored);
+      const grimmory = restored.prepare("SELECT password, refresh_token FROM grimmory_connections WHERE profile_id = 1")
+        .get() as { password: string; refresh_token: string };
+      const hardcover = restored.prepare("SELECT api_token FROM hardcover_connections WHERE profile_id = 1").pluck().get() as string;
+      const audiobookshelf = restored.prepare("SELECT api_key FROM audiobookshelf_connections WHERE profile_id = 1").pluck().get() as string;
+      const setting = restored.prepare("SELECT value FROM app_settings WHERE key = ?").pluck();
+      const chaptarr = setting.get(CHAPTARR_API_KEY) as string;
+
+      const credentials = [
+        ["grimmory.password", 1, grimmory.password, "grimmory-secret"],
+        ["grimmory.refreshToken", 1, grimmory.refresh_token, "retained-refresh"],
+        ["hardcover.apiToken", 1, hardcover, "hardcover-secret"],
+        ["audiobookshelf.apiKey", 1, audiobookshelf, "audiobookshelf-secret"],
+        [CHAPTARR_API_KEY, "global", chaptarr, "chaptarr-secret"]
+      ] as const;
+      for (const [field, owner, stored, expected] of credentials) {
+        assert.match(stored, /^sbenc:v2:/);
+        assert.equal(decryptCredential(restored, field, owner, stored), expected);
+      }
+      assert.deepEqual(restored.prepare("SELECT password, refresh_token FROM grimmory_connections WHERE profile_id = 2").get(), {
+        password: "", refresh_token: null
+      });
+      assert.equal(setting.get("auth.passwordHash"), "keep-hash");
+      assert.equal(setting.get("auth.passwordSalt"), undefined);
+
+      assert.throws(() => decryptCredential(restored, "grimmory.password", 2, grimmory.password), /could not be decrypted/);
+      assert.throws(() => decryptCredential(restored, "grimmory.refreshToken", 1, grimmory.password), /could not be decrypted/);
+      const tampered = grimmory.password.replace(/^sbenc:v2:./, (prefix) => prefix.slice(0, -1) + (prefix.endsWith("A") ? "B" : "A"));
+      assert.throws(() => decryptCredential(restored, "grimmory.password", 1, tampered), /could not be decrypted/);
+      assert.throws(() => decryptCredential(restored, "grimmory.password", 1, "plaintext"), /could not be decrypted/);
+
+      logger.info("Credential storage test", { detail: grimmory.password, credentialKey: "test-key-material" });
+      assert.deepEqual(getRecentLogs(1)[0]?.meta, { detail: "[REDACTED]", credentialKey: "[REDACTED]" });
+
+      restored.prepare("UPDATE integration_credential_key SET key_material = ?").run(Buffer.alloc(32, 1));
+      assert.throws(() => decryptCredential(restored, "grimmory.password", 1, grimmory.password), /could not be decrypted/);
+      restored.exec("DELETE FROM integration_credential_key");
+      assert.throws(() => initSchema(restored), /key is missing or invalid/);
+      assert.equal(restored.prepare("SELECT password FROM grimmory_connections WHERE profile_id = 1").pluck().get(), grimmory.password);
+    } finally {
+      restored.close();
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test("startup recognises backups from the separate-key credential format", () => {
+  const { db, cleanup } = openRawDb();
+  try {
+    db.exec(`
+      CREATE TABLE schema_version (version INTEGER);
+      INSERT INTO schema_version VALUES (14);
+      CREATE TABLE grimmory_connections (id INTEGER PRIMARY KEY, encrypted_password TEXT);
+      INSERT INTO grimmory_connections VALUES (1, 'legacy-ciphertext-fixture');
+    `);
+    assert.throws(() => initSchema(db), /legacy integration credential encryption/);
+    assert.equal(db.pragma("user_version", { simple: true }), 0);
+    assert.equal(db.prepare("SELECT encrypted_password FROM grimmory_connections").pluck().get(), "legacy-ciphertext-fixture");
+  } finally {
+    cleanup();
   }
 });

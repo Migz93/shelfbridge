@@ -1,3 +1,4 @@
+import { runtimeWork } from "./runtime-work.js";
 import crypto from "node:crypto";
 import type { NextFunction, Request, Response, Router } from "express";
 import { getDb, getSetting, setSetting } from "./db/index.js";
@@ -170,7 +171,7 @@ export function registerAuthRoutes(router: Router): void {
     res.json({ authenticated: Boolean(req.authenticated) });
   });
 
-  router.post("/auth/setup", async (req, res) => {
+  router.post("/auth/setup", runtimeWork.handler(async (req, res) => {
     if (authConfigured()) {
       res.status(409).json({ error: "Authentication is already configured." });
       return;
@@ -189,9 +190,9 @@ export function registerAuthRoutes(router: Router): void {
     setSessionCookie(req, res, sessionId);
     logger.info("ShelfBridge authentication configured");
     res.json({ authenticated: true });
-  });
+  }));
 
-  router.post("/auth/login", signInRateLimiter, async (req, res) => {
+  router.post("/auth/login", signInRateLimiter, runtimeWork.handler(async (req, res) => {
     const passwordHash = getSetting("auth.passwordHash", "");
     const passwordSalt = getSetting("auth.passwordSalt", "");
     const password = typeof req.body?.password === "string" ? req.body.password : "";
@@ -218,9 +219,9 @@ export function registerAuthRoutes(router: Router): void {
     setSessionCookie(req, res, sessionId);
     logger.info("ShelfBridge login succeeded");
     res.json({ authenticated: true });
-  });
+  }));
 
-  router.post("/auth/change-password", requireAuth, signInRateLimiter, async (req, res) => {
+  router.post("/auth/change-password", requireAuth, signInRateLimiter, runtimeWork.handler(async (req, res) => {
     const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
     const newPassword = typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
     const confirmPassword = typeof req.body?.confirmPassword === "string" ? req.body.confirmPassword : "";
@@ -267,7 +268,7 @@ export function registerAuthRoutes(router: Router): void {
     clearSessionCookie(res);
     logger.info("ShelfBridge admin password changed; all sessions signed out");
     res.json({ authenticated: false });
-  });
+  }));
 
   router.post("/auth/logout", (req, res) => {
     if (req.sessionId) deleteSession(req.sessionId);

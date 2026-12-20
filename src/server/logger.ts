@@ -6,7 +6,7 @@ import DailyRotateFile from "winston-daily-rotate-file";
 import { LOG_LEVELS, type LogEntry } from "../shared/types.js";
 
 const DATA_DIR = process.env["DATA_DIR"] ?? "./data";
-const SECRET_KEY_PATTERN = /(password|token|secret|credential|authorization|api[_-]?key)/i;
+const SECRET_KEY_PATTERN = /(password|token|secret|credential|authorization|cookie|api[_-]?key)/i;
 const LOG_RING_SIZE = 500;
 const LOG_TAIL_BYTES = 1024 * 1024;
 
@@ -23,7 +23,7 @@ function localISOTimestamp(): string {
 
 function redactSecrets(value: unknown, seen = new WeakSet<object>()): unknown {
   if (typeof value === "string") {
-    return value.startsWith("sbenc:v1:") ? "[REDACTED]" : value;
+    return /^sbenc:v[0-9]+:/.test(value) ? "[REDACTED]" : value;
   }
   if (!value || typeof value !== "object") return value;
   if (value instanceof Error) {

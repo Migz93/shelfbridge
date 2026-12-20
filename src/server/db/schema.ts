@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { reconcileBookIdentities } from "./bookIdentity.js";
+import { readCredentialKey } from "../security/credentials.js";
 import { logger } from "../logger.js";
 import {
   backupBeforeMigrating,
@@ -15,6 +16,7 @@ export function initSchema(db: Database.Database): void {
   db.pragma("foreign_keys = ON");
 
   const needsHandover = legacyHandoverNeeded(db);
+  if (needsHandover) rejectLegacyEncryptedSchema(db);
   // Take at most one backup per startup, even when the legacy handover and a
   // pending migration 2+ both run in the same call — otherwise a laggard install
   // upgrading straight into a future migration would pay for two VACUUM INTO
@@ -25,9 +27,25 @@ export function initSchema(db: Database.Database): void {
     handleLegacySchemaVersionHandover(db, backupPath);
   }
   runMigrations(db, backupPath);
+  readCredentialKey(db);
 
   db.prepare("DELETE FROM auth_sessions WHERE expires_at <= unixepoch()").run();
   reconcileBookIdentities(db);
+}
+
+// Early releases used separately managed keys and different column names.
+function rejectLegacyEncryptedSchema(db: Database.Database): void {
+  const legacySecrets = [
+    ["grimmory_connections", "encrypted_password", "encrypted_refresh_token"],
+    ["hardcover_connections", "encrypted_api_token"],
+    ["audiobookshelf_connections", "encrypted_api_key"]
+  ];
+  for (const [table, ...names] of legacySecrets) {
+    const columns = db.pragma(`table_info(${table})`) as { name: string }[];
+    if (columns.some(({ name }) => names.includes(name))) {
+      throw new Error("This database uses legacy integration credential encryption. See the legacy backup recovery instructions.");
+    }
+  }
 }
 
 function legacyHandoverNeeded(db: Database.Database): boolean {

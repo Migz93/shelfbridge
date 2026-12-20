@@ -116,6 +116,7 @@ Returns the full application settings object.
   },
   "grimmory": { "baseUrl": "http://grimmory:8080", "addMenuLink": true },
   "download": { "baseUrl": "", "addMenuLink": true },
+  "goodreads": { "sessionConfigured": true },
   "sync": {
     "startupSyncEnabled": false,
     "historyRetentionDays": 7,
@@ -151,6 +152,7 @@ are updated; others are untouched.
   },
   "grimmory": { "baseUrl": "string", "addMenuLink": true },
   "download": { "baseUrl": "string", "addMenuLink": true },
+  "goodreads": { "sessionCookie": "string" },
   "sync": {
     "startupSyncEnabled": false,
     "historyRetentionDays": 7,
@@ -175,19 +177,45 @@ are updated; others are untouched.
 > behind a reverse proxy that sends `X-Forwarded-For`. Restart the container
 > after changing this setting.
 
+A settings patch can set `goodreads.sessionCookie` to the signed-in Goodreads
+Cookie request header or an empty string to clear it. A nonempty value requires
+secure transport. See [Goodreads sign-in deployment](deployment.md#goodreads-sign-in).
+Settings responses return `goodreads.sessionConfigured` and keep the cookie private.
+
+### Goodreads browser sign-in
+
+All routes are relative to `/api/settings/goodreads/browser`. They require a
+ShelfBridge login and secure transport. One sandboxed browser can be open at a
+time, belongs to the ShelfBridge session that started it, and expires after ten
+minutes. Responses are marked `no-store`.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /` | Opens Goodreads on a temporary local display and returns `201 { id }` once the sign-in controls are visible. |
+| `GET /:id/screen` | Returns a base64 JPEG in `image` and an optional `warning` when the current navigation failed. |
+| `POST /:id/input` | Sends a `back`, `click`, `wheel`, `text`, or `key` event identified by `kind`. Returns `204`. |
+| `POST /:id/finish` | Verifies the session against the tracked shelves, saves it encrypted, and closes the browser. Returns `204` on success, `422` if access cannot be verified, `409` if settings changed, or `504` if verification times out. |
+| `DELETE /:id` | Cancels the sign-in and closes its browser. Returns `204`. |
+
 ### `POST /api/settings/grimmory/test`
 
-Tests connectivity to the global Grimmory base URL.
-
-**Body**
-```json
-{ "baseUrl": "http://grimmory:8080" }
-```
+Tests connectivity to the saved global Grimmory base URL. Save a changed URL
+in settings before testing. Send an empty object or omit the body. The
+Chaptarr and Audiobookshelf server tests also use their saved URLs.
 
 **Response** — `TestResult`
 ```json
 { "ok": true, "message": "Grimmory server is reachable" }
 ```
+
+### `POST /api/settings/chaptarr/test`
+
+Tests the saved Chaptarr connection. Send `{}` to test with the saved key, or
+send `apiKey` and `expectedBaseUrl` to test a new key. You can also send
+`expectedBaseUrl` with the saved key to verify the destination. Use the exact
+URL from the saved settings response. If it has changed, the server returns
+`409` without contacting Chaptarr. The server always uses the saved URL as
+the destination.
 
 ### `GET /api/settings/jobs`
 
@@ -324,8 +352,8 @@ section. `usesLegacyToken` indicates whether the configured Hardcover credential
 is a legacy Authorization value rather than a personal-access token.
 
 Goodreads connections include `goodreadsUserId`, `goodreadsUsername`, and
-optional `syncShelfName`; the username is parsed from the public RSS
-channel when available.
+optional `syncShelfName`. The display name comes from the signed-in Goodreads
+shelf page.
 
 `syncSettings.syncWriteTagEnabled` controls the Grimmory-tab `Write Tag` setting.
 When true, matched books from the profile's scoped Hardcover and/or Goodreads
@@ -441,16 +469,17 @@ full replace — all existing mappings are deleted and the new set is inserted.
 
 ## Connection Tests
 
-All test endpoints accept credentials in the request body. If body credentials are
-provided they are used directly for the test — no save-first round trip is needed.
-If a stored connection exists, its status is updated after a test regardless of
+Profile connection tests accept optional credentials in the request body. The
+Grimmory test uses the saved profile URL override or the saved global URL.
+Save a new URL before testing, including for LAN-hosted integrations. If a
+stored connection exists, its status is updated after the test regardless of
 which credentials were used.
 
 ### `POST /api/profiles/:id/test/grimmory`
 
 **Body** (all optional — falls back to stored values if omitted)
 ```json
-{ "username": "string", "password": "string", "baseUrl": "string" }
+{ "username": "string", "password": "string" }
 ```
 
 **Response** — `TestResult`
@@ -483,12 +512,12 @@ returns a failed `TestResult`.
 
 **Response** — `TestResult`
 ```json
-{ "ok": true, "message": "Goodreads profile found for Alice", "username": "Alice" }
+{ "ok": true, "message": "Goodreads shelves are accessible for Alice.", "username": "Alice" }
 ```
 
 `username` is included only when ShelfBridge can parse a display name from the
-Goodreads RSS channel title. On success, the parsed value is stored on the
-profile as `goodreadsUsername`.
+Goodreads shelf page. The test uses the global Goodreads session. A successful
+test of the saved user ID stores the display name as `goodreadsUsername`.
 
 ### `POST /api/profiles/:id/test/audiobookshelf`
 

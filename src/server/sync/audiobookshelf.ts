@@ -84,9 +84,12 @@ async function absGet<T>(baseUrl: string, apiKey: string, path: string): Promise
   const res = await fetchIntegration(url, {
     headers: { Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`ABS ${path} → HTTP ${res.status}`);
-  return res.json() as Promise<T>;
+  }).catch(() => { throw new Error(`Could not reach Audiobookshelf for ${path}`); });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`ABS ${path} → HTTP ${res.status}`);
+  }
+  return res.json().catch(() => { throw new Error(`ABS ${path} returned invalid JSON`); }) as Promise<T>;
 }
 
 // ─── Server-level test (no API key needed) ────────────────────────────────────

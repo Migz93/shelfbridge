@@ -1,3 +1,4 @@
+import { runtimeWork } from "./runtime-work.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -39,7 +40,7 @@ function runQueuedCacheTasks(): void {
     if (!task) return;
 
     activeCacheTasks += 1;
-    void task.run()
+    void runtimeWork.track(task.run()
       .catch((err) => {
         logger.warn("ImageCache: queued cover task failed", {
           key: task.key,
@@ -50,7 +51,7 @@ function runQueuedCacheTasks(): void {
         activeCacheTasks = Math.max(0, activeCacheTasks - 1);
         queuedCacheKeys.delete(task.key);
         runQueuedCacheTasks();
-      });
+      }));
   }
 }
 
@@ -106,22 +107,25 @@ async function fetchImageBuffer(sourceUrl: string): Promise<Buffer | null> {
   }, FETCH_TIMEOUT_MS);
   try {
     return await Promise.race([
-      (async () => {
+      runtimeWork.track((async () => {
         const res = await fetchCoverImage(sourceUrl, {
           headers: { "User-Agent": "ShelfBridge/0.1 (book sync app)" },
           signal: controller.signal
         });
         if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
           logger.warn("ImageCache: fetch failed", { sourceUrl, status: res.status });
           return null;
         }
         const contentType = res.headers.get("content-type") ?? "";
         if (!contentType.startsWith("image/")) {
+          await res.body?.cancel().catch(() => {});
           logger.warn("ImageCache: response is not an image", { sourceUrl, contentType });
           return null;
         }
         const contentLength = Number(res.headers.get("content-length") ?? 0);
         if (contentLength > MAX_BYTES) {
+          await res.body?.cancel().catch(() => {});
           logger.warn("ImageCache: response too large", { sourceUrl, contentLength });
           return null;
         }
@@ -141,7 +145,7 @@ async function fetchImageBuffer(sourceUrl: string): Promise<Buffer | null> {
           chunks.push(Buffer.from(value));
         }
         return Buffer.concat(chunks);
-      })(),
+      })()),
       deadline
     ]);
   } catch (err) {

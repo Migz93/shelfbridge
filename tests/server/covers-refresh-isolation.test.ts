@@ -1,3 +1,4 @@
+import { encryptCredential } from "../../src/server/security/credentials.js";
 import assert from "node:assert/strict";
 import express from "express";
 import type { AddressInfo } from "node:net";
@@ -98,8 +99,8 @@ test("refreshStaleGrimmoryCovers isolates a per-source failure so later sources 
     await withFakeGrimmory(async (baseUrl) => {
       db.prepare(`
         INSERT INTO grimmory_connections (profile_id, base_url, username, password, status)
-        VALUES (?, ?, 'testuser', 'testpass', 'connected')
-      `).run(profileId, baseUrl);
+        VALUES (?, ?, 'testuser', ?, 'connected')
+      `).run(profileId, baseUrl, encryptCredential(db, "grimmory.password", profileId, "testpass"));
 
       await refreshStaleGrimmoryCovers();
     });

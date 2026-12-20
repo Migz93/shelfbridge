@@ -6,47 +6,70 @@ import { cacheSourceCover } from "../../src/server/sync/covers.js";
 import { getUserState, upsertBookSource } from "../../src/server/sync/repository.js";
 import { pruneGoodreadsUserStatesMissingFromFetch } from "../../src/server/sync/pruning.js";
 import { hardcoverToGrimmoryRating, hasMeaningfulGoodreadsChange, sameNumber, sqliteNow, shouldGoodreadsOverwriteGrimmory } from "../../src/server/sync/sync-utils.js";
+import { applySettingsPatch } from "../../src/server/routes/settings.js";
 import { createTestDatabase } from "./test-db.js";
 import { seedProfile } from "./test-helpers.js";
 
-test("a changed Goodreads shelf writes its mapped status to the matched Grimmory book", async () => {
-  const { db, cleanup } = createTestDatabase();
-  try {
-    const profileId = seedProfile(db);
-    const bookId = Number(db.prepare("INSERT INTO books (title) VALUES ('Book')").run().lastInsertRowid);
-    db.prepare("INSERT INTO book_sources (book_id, source_type, source_instance_id, external_id, grimmory_goodreads_id) VALUES (?, 'grimmory', ?, '10', 'gr-1')").run(bookId, profileId);
-    db.prepare("INSERT INTO user_book_states (book_id, profile_id, source_type, status, rating, grimmory_last_read_time) VALUES (?, ?, 'grimmory', 'UNREAD', 4, '2025-01-01T00:00:00Z')").run(bookId, profileId);
-    db.prepare("INSERT INTO user_book_states (book_id, profile_id, source_type, goodreads_shelf) VALUES (?, ?, 'goodreads', 'to-read')").run(bookId, profileId);
-    const writes: Array<{ id: number; status: string }> = [];
-    const events: Array<{ title: string; eventType: string; decision: string }> = [];
-    await syncGoodreadsEnrichment({
-      db, profileId, runId: 1,
-      profile: { goodreads_enabled: 1, goodreads_user_id: "user", sync_goodreads_status_enabled: 1 },
-      adapters: {
-        fetchAllGoodreadsBooks: async () => [{ goodreadsId: "gr-1", title: "Book", author: null, coverUrl: null, isbn13: null, isbn10: null, seriesName: null, seriesNumber: null, shelf: "currently-reading", rating: 0, readAt: null, updatedAt: "2025-01-02T00:00:00Z", bookLink: null }],
-        updateGrimmoryStatus: async (_base: string, _token: string, id: number, status: string) => { writes.push({ id, status }); }
-      },
-      counters: { written: 0, skipped: 0 }, dryRun: false, grimmoryAvailable: true, hasGrimmory: true, baseUrl: "https://grim", grimmoryToken: "token",
-      recordEvent: (_db: unknown, _runId: number, _profileId: number, title: string, eventType: string, _source: string, decision: string) => {
-        events.push({ title, eventType, decision });
-      },
-      pruneGoodreadsUserStatesMissingFromFetch, getUserState, hardcoverToGrimmoryRating,
-      writeTagEnabled: false, taggedSourceGrimmoryIds: new Set(), taggedSourceTitles: new Map(), goodreadsSourceGrimmoryIds: new Set(),
-      hasMeaningfulGoodreadsChange, upsertBookSource, sqliteNow, cacheSourceCover, shouldGoodreadsOverwriteGrimmory, sameNumber,
-      syncGoodreadsShelvesToGrimmory: async () => false
-    });
-    assert.deepEqual(writes, [{ id: 10, status: "READING" }]);
-    const state = db.prepare("SELECT status FROM user_book_states WHERE book_id = ? AND profile_id = ? AND source_type = 'grimmory'").get(bookId, profileId) as { status: string };
-    assert.equal(state.status, "READING");
-    assert.ok(events.some((e) => e.eventType === "written" && e.decision === "goodreads_latest_status"), "expected the status write to be recorded as an event");
-    assert.ok(!events.some((e) => e.eventType === "api_failure"), "phase should not have swallowed a failure");
-  } finally { cleanup(); }
+test("Goodreads status writes respect update times and stop if the session changes", async (t) => {
+  for (const { title, updatedAt, grimmoryTime, changeSession } of [
+    { title: "newer Goodreads update", updatedAt: "2025-01-02T00:00:00Z", grimmoryTime: "2025-01-01T00:00:00Z", changeSession: false },
+    { title: "unknown Goodreads update time", updatedAt: null, grimmoryTime: "2025-01-01T00:00:00Z", changeSession: false },
+    { title: "no Grimmory timestamp", updatedAt: null, grimmoryTime: null, changeSession: false },
+    { title: "session replaced during status write", updatedAt: "2025-01-02T00:00:00Z", grimmoryTime: "2025-01-01T00:00:00Z", changeSession: true }
+  ]) await t.test(title, async () => {
+    const { db, cleanup } = createTestDatabase();
+    try {
+      const profileId = seedProfile(db);
+      db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled) VALUES (?, 'user', 1)").run(profileId);
+      const bookId = Number(db.prepare("INSERT INTO books (title) VALUES ('Book')").run().lastInsertRowid);
+      db.prepare("INSERT INTO book_sources (book_id, source_type, source_instance_id, external_id, grimmory_goodreads_id) VALUES (?, 'grimmory', ?, '10', 'gr-1')").run(bookId, profileId);
+      db.prepare("INSERT INTO user_book_states (book_id, profile_id, source_type, status, rating, grimmory_last_read_time) VALUES (?, ?, 'grimmory', 'UNREAD', 4, ?)").run(bookId, profileId, grimmoryTime);
+      db.prepare("INSERT INTO user_book_states (book_id, profile_id, source_type, goodreads_shelf) VALUES (?, ?, 'goodreads', 'to-read')").run(bookId, profileId);
+      const writes: Array<{ id: number; status: string }> = [];
+      const events: Array<{ title: string; eventType: string; decision: string }> = [];
+      const ratings: number[] = [];
+      await syncGoodreadsEnrichment({
+        db, profileId, runId: 1,
+        profile: { goodreads_enabled: 1, goodreads_user_id: "user", sync_goodreads_status_enabled: 1 },
+        adapters: {
+          fetchAllGoodreadsBooks: async () => [
+            { goodreadsId: "gr-1", title: "Book", author: null, coverUrl: null, isbn13: null, isbn10: null, seriesName: null, seriesNumber: null, shelf: "currently-reading", rating: 3, readAt: null, updatedAt, bookLink: null },
+            { goodreadsId: "gr-2", title: "Second book", author: null, coverUrl: null, isbn13: null, isbn10: null, seriesName: null, seriesNumber: null, shelf: "to-read", rating: null, readAt: null, updatedAt, bookLink: null },
+          ],
+          updateGrimmoryStatus: async (_base: string, _token: string, id: number, status: string) => {
+            writes.push({ id, status });
+            if (changeSession) applySettingsPatch(db, { goodreads: { sessionCookie: "" } });
+          },
+          updateGrimmoryRating: async (_base: string, _token: string, _id: number, rating: number) => { ratings.push(rating); }
+        },
+        counters: { written: 0, skipped: 0 }, dryRun: false, grimmoryAvailable: true, hasGrimmory: true, baseUrl: "https://grim", grimmoryToken: "token",
+        recordEvent: (_db: unknown, _runId: number, _profileId: number, title: string, eventType: string, _source: string, decision: string) => {
+          events.push({ title, eventType, decision });
+        },
+        pruneGoodreadsUserStatesMissingFromFetch, getUserState, hardcoverToGrimmoryRating,
+        writeTagEnabled: false, taggedSourceGrimmoryIds: new Set(), taggedSourceTitles: new Map(), goodreadsSourceGrimmoryIds: new Set(),
+        hasMeaningfulGoodreadsChange, upsertBookSource, sqliteNow, cacheSourceCover, shouldGoodreadsOverwriteGrimmory, sameNumber,
+        syncGoodreadsShelvesToGrimmory: async () => false
+      });
+      const canWrite = Boolean(updatedAt) || grimmoryTime === null;
+      assert.deepEqual(writes, canWrite ? [{ id: 10, status: "READING" }] : []);
+      assert.deepEqual(ratings, canWrite && !changeSession ? [6] : []);
+      const state = db.prepare("SELECT status FROM user_book_states WHERE book_id = ? AND profile_id = ? AND source_type = 'grimmory'").get(bookId, profileId) as { status: string };
+      assert.equal(state.status, canWrite && !changeSession ? "READING" : "UNREAD");
+      const secondBook = db.prepare("SELECT id FROM book_sources WHERE source_goodreads_book_id = 'gr-2'").get();
+      assert.equal(Boolean(secondBook), !changeSession);
+      assert.ok(!events.some((e) => e.eventType === "api_failure"), "phase should not have swallowed a failure");
+      if (canWrite && !changeSession) assert.ok(events.some((e) => e.decision === "goodreads_latest_status"));
+      if (!canWrite) assert.ok(events.some((e) => e.decision === "goodreads_update_time_unknown"));
+    } finally { cleanup(); }
+  });
 });
 
 test("a matched Goodreads book's updated ISBN is reconciled, merging it with the book that now shares that ISBN", async () => {
   const { db, cleanup } = createTestDatabase();
   try {
     const profileId = seedProfile(db);
+    db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled) VALUES (?, 'user', 1)").run(profileId);
 
     // Book A: already matched to Goodreads via gr-1, no ISBN yet.
     const bookA = Number(db.prepare("INSERT INTO books (title) VALUES ('Old Title')").run().lastInsertRowid);
@@ -93,6 +116,7 @@ test("Goodreads enrichment does not match a stored source through an invalid ISB
   const { db, cleanup } = createTestDatabase();
   try {
     const profileId = seedProfile(db);
+    db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled) VALUES (?, 'user', 1)").run(profileId);
     const existingBookId = Number(db.prepare("INSERT INTO books (title) VALUES ('Stored title')").run().lastInsertRowid);
     db.prepare("INSERT INTO book_sources (book_id, source_type, source_instance_id, external_id, title, isbn13) VALUES (?, 'hardcover', ?, 'hc-1', 'Stored title', '9781402894629')").run(existingBookId, profileId);
 
@@ -119,6 +143,7 @@ test("multiple unmatched Goodreads books each become their own canonical book in
   const { db, cleanup } = createTestDatabase();
   try {
     const profileId = seedProfile(db);
+    db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled) VALUES (?, 'user', 1)").run(profileId);
     await syncGoodreadsEnrichment({
       db, profileId, runId: 1,
       profile: { goodreads_enabled: 1, goodreads_user_id: "user", sync_goodreads_status_enabled: 0 },
@@ -153,6 +178,7 @@ test("one book throwing during processing does not abort the rest of the Goodrea
   const { db, cleanup } = createTestDatabase();
   try {
     const profileId = seedProfile(db);
+    db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled) VALUES (?, 'user', 1)").run(profileId);
     const events: Array<{ eventType: string; decision: string }> = [];
     const counters = { written: 0, skipped: 0, sourceFailures: 0 };
 
@@ -188,5 +214,46 @@ test("one book throwing during processing does not abort the rest of the Goodrea
     assert.ok(fineSource, "the book after the poisoned one must still be processed");
     assert.equal(counters.sourceFailures, 0, "a single book's failure must not be reported as a Goodreads source outage");
     assert.ok(events.some((e) => e.eventType === "api_failure" && e.decision === "book_processing_failed"), "the poisoned book's failure should still be recorded as an event");
+  } finally { cleanup(); }
+});
+
+test("only a verified non-dry-run fetch prunes the selected Goodreads shelf", async () => {
+  const { db, cleanup } = createTestDatabase();
+  try {
+    const profileId = seedProfile(db);
+    db.prepare("INSERT INTO goodreads_connections (profile_id, goodreads_user_id, enabled, sync_shelf_name) VALUES (?, '42', 1, 'want-on-kindle')").run(profileId);
+    const insertBook = db.prepare("INSERT INTO books (title) VALUES (?)");
+    const seedSource = db.prepare("INSERT INTO book_sources (book_id, source_type, source_instance_id, external_id) VALUES (?, 'goodreads', ?, ?)");
+    const seedState = db.prepare("INSERT INTO user_book_states (book_id, profile_id, source_type, goodreads_shelf) VALUES (?, ?, 'goodreads', ?)");
+    for (const [id, shelf] of [["41", "want-on-kindle"], ["42", "read"]]) {
+      const bookId = Number(insertBook.run(id).lastInsertRowid);
+      seedSource.run(bookId, profileId, id);
+      seedState.run(bookId, profileId, shelf);
+    }
+    const savedShelves = () => db.prepare("SELECT goodreads_shelf FROM user_book_states ORDER BY id").pluck().all();
+    const run = (dryRun: boolean, complete: boolean) => syncGoodreadsEnrichment({
+      db, profileId, runId: 1,
+      profile: { goodreads_enabled: 1, goodreads_user_id: "42", goodreads_sync_shelf_name: "want-on-kindle" },
+      adapters: {
+        fetchAllGoodreadsBooks: async () => {
+          if (!complete) throw new Error("Incomplete page.");
+          return [];
+        }
+      },
+      counters: { written: 0, skipped: 0, sourceFailures: 0 }, dryRun,
+      grimmoryAvailable: false, hasGrimmory: false, baseUrl: "", grimmoryToken: null,
+      recordEvent: () => {}, pruneGoodreadsUserStatesMissingFromFetch, getUserState, hardcoverToGrimmoryRating,
+      writeTagEnabled: false, taggedSourceGrimmoryIds: new Set(), taggedSourceTitles: new Map(), goodreadsSourceGrimmoryIds: new Set(),
+      hasMeaningfulGoodreadsChange, upsertBookSource, sqliteNow, cacheSourceCover, shouldGoodreadsOverwriteGrimmory, sameNumber,
+      syncGoodreadsShelvesToGrimmory: async () => {}
+    });
+
+    await run(false, false);
+    assert.deepEqual(savedShelves(), ["want-on-kindle", "read"]);
+    await run(true, true);
+    assert.deepEqual(savedShelves(), ["want-on-kindle", "read"]);
+    await run(false, true);
+    assert.deepEqual(savedShelves(), ["read"]);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM book_sources").pluck().get(), 2);
   } finally { cleanup(); }
 });
