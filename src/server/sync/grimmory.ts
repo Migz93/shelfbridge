@@ -394,21 +394,22 @@ export async function fetchGrimmoryProgress(baseUrl: string, token: string, book
     readProgress?: number | null;
     readStatus?: string | null;
     lastReadTime?: string | null;
+    koreaderProgress?: { percentage?: number | null; lastSyncTime?: string | null } | null;
     epubProgress?: { percentage?: number | null; updatedAt?: string | null } | null;
     fileProgress?: { progressPercent?: number | null; updatedAt?: string | null } | null;
     audiobookProgress?: { percentage?: number | null; updatedAt?: string | null } | null;
   }>(baseUrl, token, `/api/v1/app/books/${bookId}/progress`);
 
-  // Grimmory tracks progress in multiple stores: readProgress (set by external devices
-  // like Kobo — no per-field timestamp), epubProgress (built-in reader), fileProgress,
-  // and audiobookProgress (each with explicit updatedAt timestamps).
-  //
-  // We pick the most recently updated store. If the top-level lastReadTime matches one
-  // of the per-source timestamps, that source is the freshest — use it. Only fall back
-  // to readProgress (no per-field timestamp, e.g. Kobo sync) when no explicitly-
-  // timestamped source was the most recent update.
+  // The progress endpoint reports KOReader as a fraction, including in
+  // readProgress when KOReader was last. Other readers can legitimately
+  // report less than one percent, so use the source timestamp to identify it.
   const topLastRead = data.lastReadTime ?? null;
+  const ko = data.koreaderProgress;
   const explicitSources = [
+    topLastRead && ko?.lastSyncTime === topLastRead && typeof ko.percentage === "number"
+      && ko.percentage >= 0 && ko.percentage <= 1
+      ? { progress: ko.percentage * 100, updatedAt: ko.lastSyncTime }
+      : null,
     data.audiobookProgress?.percentage != null
       ? { progress: data.audiobookProgress.percentage, updatedAt: data.audiobookProgress.updatedAt ?? null }
       : null,
